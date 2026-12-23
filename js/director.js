@@ -1,0 +1,341 @@
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/**
+ * Pure, DOM-free cinematic 3D camera director & pedagogical spotlight engine.
+ * Computes tight, calm 3/4 dolly framing from exact world bounding boxes so
+ * the active derivation fills the unobstructed viewport corridor clearly
+ * (away from the left teaching tray and top-right proof inset).
+ */
+
+export function computePieceWeights({ activePiece = null, hoverPiece = null, piece, base = 0 }) {
+  if (base <= 0.01) return 0;
+  if (hoverPiece) {
+    return hoverPiece === piece ? Math.min(1, base + 0.25) : base * 0.24;
+  }
+  if (activePiece) {
+    return activePiece === piece ? Math.min(1, base + 0.16) : Math.max(0.24, base * 0.56);
+  }
+  return base;
+}
+
+function frameMathRegion({
+  minT, maxT, minH, maxH,
+  padZ, cloudBaseY, mSx, mSy,
+  plateOpen = false,
+  yawBias = 0.16,
+  pitchDrop = -1.2,
+  zoomScale = 1.0,
+  minDist = 19,
+  maxDist = 66,
+}) {
+  const cx = ((minT + maxT) * 0.5) * mSx;
+  const cy = cloudBaseY + (((minH + maxH) * 0.5) - 1.0) * mSy;
+  const spanX = Math.max(5.5, (maxT - minT) * mSx);
+  const spanY = Math.max(5.2, (maxH - minH) * mSy);
+
+  const d = clamp(Math.max(spanY * 1.96, spanX * 1.16) * zoomScale, minDist, maxDist);
+  const trayShift = plateOpen ? -d * 0.045 : -d * 0.11;
+
+  const targetX = cx + trayShift;
+  const targetY = cy;
+  const camX = targetX + Math.sin(yawBias) * d;
+  const camY = targetY + pitchDrop;
+  const camZ = padZ + Math.cos(yawBias) * d;
+
+  return { pos: [camX, camY, camZ], target: [targetX, targetY, padZ] };
+}
+
+function getAnchorAngleBias(activeAnchor, sec = 0) {
+  const breath = Math.sin(sec * 0.36) * 0.02;
+  switch (activeAnchor) {
+    case 'ptA':      return { yaw: -0.18 + breath, pitch: -0.7, zoom: 0.92 };
+    case 'slopeTri': return { yaw: 0.12 + breath,  pitch: -0.5, zoom: 0.88 };
+    case 'bandP1':
+    case 'bandP2':
+    case 'bandP3':   return { yaw: 0.24 + breath,  pitch: -1.1, zoom: 0.95 };
+    case 'gap':      return { yaw: -0.12 + breath, pitch: -0.35, zoom: 0.92 };
+    case 'rocket':   return { yaw: 0.18 + breath,  pitch: -2.0, zoom: 0.98 };
+    case 'forecast': return { yaw: -0.18 + breath, pitch: -1.0, zoom: 0.94 };
+    case 'inset':    return { yaw: 0.12 + breath,  pitch: -0.9, zoom: 1.06 };
+    default:         return { yaw: 0.14 + breath,  pitch: -1.0, zoom: 0.98 };
+  }
+}
+
+export function computeCameraGoal({
+  mode = 'lesson',
+  sceneId = 'b01',
+  u = 0,
+  launchU = 0,
+  rocketPos = { x: -12, y: 1, z: -72 },
+  drawT = 0,
+  c2 = 0.5,
+  c3 = 1 / 6,
+  gapDeg = null,
+  activeAnchor = 'ptA',
+  altA = 0,
+  useAlt = false,
+  exTask = 0,
+  taskIdx = 0,
+  plateOpen = false,
+  sec = 0,
+  padX = -12,
+  padZ = -72,
+  cloudBaseY = 23,
+  mSx = 10,
+  mSy = 7.141,
+  zoomMag = 1,
+} = {}) {
+  const ang = getAnchorAngleBias(activeAnchor, sec);
+
+  const frameAltPlate = (focusX = 0, focusY = 0, dist = 48, yaw = 0.10) => {
+    const tx = 10 + focusX - (plateOpen ? 1.8 : 4.2);
+    const ty = 29 + focusY;
+    return {
+      pos: [tx + Math.sin(yaw) * dist, ty - 1.4, padZ + Math.cos(yaw) * dist],
+      target: [tx, ty, padZ],
+    };
+  };
+
+  // Interactive Zoom Microscope Dive straight into A(0, 1)
+  if (!useAlt && zoomMag > 1) {
+    const d = zoomMag >= 100 ? 5.6 : 13.5;
+    const ox = zoomMag >= 100 ? -0.45 : -1.2;
+    return {
+      pos: [ox + 0.6, cloudBaseY + 0.25, padZ + d],
+      target: [ox, cloudBaseY, padZ],
+    };
+  }
+
+  if (mode === 'example') {
+    if (exTask === 0) {
+      return frameMathRegion({
+        minT: -0.15, maxT: 1.65, minH: 0.7, maxH: 4.85,
+        padZ, cloudBaseY, mSx, mSy, plateOpen,
+        yawBias: 0.18 + Math.sin(sec * 0.30) * 0.025, pitchDrop: -1.8, zoomScale: 1.0, minDist: 42, maxDist: 64,
+      });
+    }
+    if (exTask === 1) {
+      return frameAltPlate(altA * 2.2, Math.cos(altA) * 1.4, 44, -0.14 + altA * 0.06);
+    }
+    return frameAltPlate(0.6, 1.0, 50, 0.12);
+  }
+
+  if (mode === 'exercise') {
+    if (taskIdx < 2) {
+      return frameMathRegion({
+        minT: -0.15, maxT: 1.65, minH: 0.75, maxH: 4.85,
+        padZ, cloudBaseY, mSx, mSy, plateOpen,
+        yawBias: taskIdx === 0 ? 0.20 : -0.18, pitchDrop: -1.6, zoomScale: 1.04, minDist: 44, maxDist: 64,
+      });
+    }
+    return frameAltPlate(0, 0.4, 46, taskIdx === 2 ? 0.12 : -0.12);
+  }
+
+  const hTrue = Math.exp(clamp(drawT, -1.4, 1.55));
+  const hPoly = (deg) => {
+    let sum = 1;
+    if (deg >= 1) sum += drawT;
+    if (deg >= 2) sum += c2 * drawT * drawT;
+    if (deg >= 3) sum += c3 * drawT * drawT * drawT;
+    return clamp(sum, -0.4, 5.2);
+  };
+  const activeDeg = gapDeg !== null ? clamp(gapDeg, 0, 3) : 1;
+  const hForecast = hPoly(activeDeg);
+
+  // ── ACT 1: The Foggy Launch (b01, b02) ───────────────────────────────────
+  if (sceneId === 'b01') {
+    const rise = clamp((rocketPos.y - 3.0) / 15.0, 0, 1);
+    const camX = lerp(padX + 10.5, padX + 15.5, rise);
+    const camY = lerp(3.5, Math.max(7.6, rocketPos.y + 0.8), rise);
+    const camZ = lerp(padZ + 18.0, padZ + 27.0, rise);
+    const tgtX = lerp(padX - 1.2, rocketPos.x * 0.7 + padX * 0.3 - 1.6, rise * 0.7);
+    const tgtY = lerp(4.8, Math.max(7.0, rocketPos.y + 2.6), rise);
+    return { pos: [camX, camY, camZ], target: [tgtX, tgtY, padZ] };
+  }
+
+  if (sceneId === 'b02') {
+    const k = clamp(u, 0, 1);
+    const mid = frameMathRegion({
+      minT: -0.35, maxT: 0.85, minH: -0.10, maxH: 2.15,
+      padZ, cloudBaseY, mSx, mSy, plateOpen: false,
+      yawBias: -0.14, pitchDrop: -1.1, zoomScale: 1.02, minDist: 29, maxDist: 44,
+    });
+    const trackY = clamp(rocketPos.y, 10, cloudBaseY + 1.0);
+    return {
+      pos: [lerp(-2.0, mid.pos[0], k), lerp(8.5, mid.pos[1], k), lerp(padZ + 38, mid.pos[2], k)],
+      target: [lerp(padX * 0.45, mid.target[0], k), lerp(trackY * 0.78, mid.target[1], k), padZ],
+    };
+  }
+
+  if (sceneId === 'b02b') {
+    return frameMathRegion({
+      minT: -0.22, maxT: 1.28, minH: -0.18, maxH: 3.45,
+      padZ, cloudBaseY, mSx, mSy, plateOpen: false,
+      yawBias: 0.06 + Math.sin(sec * 0.28) * 0.015, pitchDrop: -0.6, zoomScale: 1.06, minDist: 42, maxDist: 56,
+    });
+  }
+
+  // ── ACT 2: The Secret of Up Close (b03, b04) — BOTH rulers visible! ──────
+  if (sceneId === 'b03' || sceneId === 'b04') {
+    return frameMathRegion({
+      minT: -0.25, maxT: Math.max(plateOpen ? 1.18 : 0.92, drawT + 0.42), minH: -0.18, maxH: Math.max(2.38, hTrue + 0.68),
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: 0.08 + Math.sin(sec * 0.30) * 0.014, pitchDrop: -0.45, zoomScale: plateOpen ? 1.14 : 1.08, minDist: plateOpen ? 36 : 32, maxDist: 48,
+    });
+  }
+
+  // ── ACT 3: Guess 1 · Just the Height (b05, b06) ──────────────────────────
+  if (sceneId === 'b05' || sceneId === 'b06') {
+    const rev = sceneId === 'b05' ? 0 : clamp(u / 0.50, 0, 1);
+    const minH = lerp(0.55, 0.28, rev);
+    const maxH = Math.max(lerp(1.65, 4.78, rev), hTrue + 0.35);
+    const maxT = Math.max(lerp(1.45, 1.88, rev), drawT + 0.38);
+    return frameMathRegion({
+      minT: -0.40, maxT, minH, maxH,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: lerp(-0.14, 0.14, rev), pitchDrop: lerp(-0.5, -1.1, rev),
+      zoomScale: 1.0, minDist: 26, maxDist: 65,
+    });
+  }
+
+  // ── ACT 4: Guess 2 · Add Steady Speed (b07..b10) ─────────────────────────
+  if (sceneId === 'b07' || sceneId === 'b08') {
+    return frameMathRegion({
+      minT: -0.48, maxT: Math.max(1.48, drawT + 0.35), minH: 0.20, maxH: Math.max(2.38, hTrue + 0.32),
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: 0.12 + Math.sin(sec * 0.30) * 0.018, pitchDrop: -0.35, zoomScale: 1.0, minDist: 28, maxDist: 52,
+    });
+  }
+
+  if (sceneId === 'b09') {
+    return frameMathRegion({
+      minT: -0.18, maxT: Math.max(0.60, drawT + 0.28), minH: 0.70, maxH: Math.max(1.74, hTrue + 0.34),
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: 0.10 + Math.sin(sec * 0.32) * 0.015, pitchDrop: -0.35, zoomScale: 1.02, minDist: 21, maxDist: 30,
+    });
+  }
+
+  if (sceneId === 'b10') {
+    const isNeg = drawT < -0.15;
+    const minT = Math.min(0, drawT) - (isNeg ? 0.32 : 0.26);
+    const maxT = Math.max(0, drawT) + (isNeg ? 0.28 : 0.38);
+    const minH = Math.min(0.76, hTrue, hForecast) - (isNeg ? 0.25 : 0.22);
+    const maxH = Math.max(1.52, hTrue, hForecast) + (isNeg ? 0.35 : 0.44);
+    return frameMathRegion({
+      minT, maxT, minH, maxH,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: isNeg ? -0.22 : ang.yaw,
+      pitchDrop: isNeg ? -0.55 : ang.pitch,
+      zoomScale: 1.02,
+      minDist: 24,
+      maxDist: 62,
+    });
+  }
+
+  // ── ACT 5 & 6: Pressing the Gas & Changing Push (b11a, b11..b19) ─────────
+  if (sceneId === 'b11a') {
+    return frameMathRegion({
+      minT: -0.25, maxT: 1.60, minH: -0.18, maxH: 3.92,
+      padZ, cloudBaseY, mSx, mSy, plateOpen: false,
+      yawBias: 0.06 + Math.sin(sec * 0.28) * 0.015,
+      pitchDrop: -0.75,
+      zoomScale: 1.06,
+      minDist: 44,
+      maxDist: 62,
+    });
+  }
+
+  if (sceneId === 'b11' || sceneId === 'b12' || sceneId === 'b13' || sceneId === 'b14' || sceneId === 'b15' || sceneId === 'b16') {
+    const minT = Math.min(0, drawT) - 0.20;
+    const maxT = Math.max(1.52, drawT + 0.20);
+    const minH = Math.min(0.20, hForecast) - 0.16;
+    const maxH = Math.max(4.65, hTrue, hForecast) + 0.30;
+    const baseYaw = sceneId === 'b11' || sceneId === 'b15' ? 0.22 : sceneId === 'b12' || sceneId === 'b16' ? -0.16 : ang.yaw;
+    return frameMathRegion({
+      minT, maxT, minH, maxH,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: baseYaw + Math.sin(sec * 0.30) * 0.02,
+      pitchDrop: -0.9,
+      zoomScale: 1.02,
+      minDist: 44,
+      maxDist: 65,
+    });
+  }
+
+  if (sceneId === 'b17') {
+    return frameMathRegion({
+      minT: 0.0, maxT: 1.62, minH: 0.85, maxH: 4.82,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: -0.18 + Math.sin(sec * 0.30) * 0.02,
+      pitchDrop: -1.6,
+      zoomScale: 0.98,
+      minDist: 46,
+      maxDist: 62,
+    });
+  }
+
+  if (sceneId === 'b18') {
+    return frameMathRegion({
+      minT: -0.35, maxT: 1.65, minH: 0.15, maxH: 4.85,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: 0.14 + Math.sin(sec * 0.28) * 0.025,
+      pitchDrop: -2.2,
+      zoomScale: 0.98,
+      minDist: 56,
+      maxDist: 72,
+    });
+  }
+
+  if (sceneId === 'b19') {
+    return frameMathRegion({
+      minT: -0.25, maxT: 1.72, minH: 0.08, maxH: 5.15,
+      padZ, cloudBaseY, mSx, mSy, plateOpen,
+      yawBias: 0.14 + Math.sin(sec * 0.30) * 0.02,
+      pitchDrop: -0.8,
+      zoomScale: 1.06,
+      minDist: 56,
+      maxDist: 78,
+    });
+  }
+
+  // ── ACT 7: Beyond Rockets · Real Waves (b20..b23) ────────────────────────
+  if (sceneId === 'b20' || sceneId === 'b21' || sceneId === 'b22' || sceneId === 'b23') {
+    const fx = sceneId === 'b23' ? altA * 2.2 + 2.4 : 4.8;
+    const fy = sceneId === 'b23' ? Math.cos(altA) * 1.1 : 0.0;
+    return frameAltPlate(fx, fy, 54, (sceneId === 'b23' ? -0.10 : 0.06) + Math.sin(sec * 0.26) * 0.018);
+  }
+
+  // ── ACT 8: Where Guessing Stops · Pure Real-Line Cliff (b24..b26) ────────
+  if (sceneId === 'b24' || sceneId === 'b25') {
+    return frameAltPlate(0.6, 1.2, 50, 0.10 + Math.sin(sec * 0.26) * 0.02);
+  }
+
+  if (useAlt) {
+    return frameAltPlate(0.4, 0.8, 48, 0.10 + Math.sin(sec * 0.26) * 0.02);
+  }
+  return frameMathRegion({
+    minT: -0.25, maxT: 1.65, minH: 0.65, maxH: 4.85,
+    padZ, cloudBaseY, mSx, mSy, plateOpen,
+    yawBias: 0.14 + Math.sin(sec * 0.28) * 0.025,
+    pitchDrop: -1.6,
+    zoomScale: 1.0,
+    minDist: 48,
+    maxDist: 66,
+  });
+}
+
+export function computeCurveDrawRange({ tMin = -1.4, tMax = 1.5, drawT = 1.5, segs = 72, radSegs = 12 } = {}) {
+  const span = Math.max(0.001, tMax - tMin);
+  if (Math.abs(drawT) < 1e-6) {
+    const sZero = clamp(Math.round(((0 - tMin) / span) * segs), 0, segs);
+    return { startIdx: sZero * radSegs * 6, count: 0, s0: sZero, s1: sZero };
+  }
+  const sZero = clamp(Math.round(((0 - tMin) / span) * segs), 0, segs);
+  const sTarget = clamp(Math.round(((drawT - tMin) / span) * segs), 0, segs);
+  const s0 = Math.min(sZero, sTarget);
+  const s1 = Math.max(sZero, sTarget);
+  const startIdx = s0 * radSegs * 6;
+  const count = Math.max(0, s1 - s0) * radSegs * 6;
+  return { startIdx, count, s0, s1 };
+}

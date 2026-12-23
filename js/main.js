@@ -4,29 +4,50 @@ import {
   clamp, lerp, easeIO, easeOut, launchPos, launchTan, mathToWorld,
   taylorE, taylorEDeriv, taylorCos, taylorGeom, taylorSin, fmtTime,
 } from './config.js';
+import {
+  computeAtmosphereState, computePlumeState, computeRocketScale,
+  computeNozzleGimbal, computeIgnitionShake, computeSmokeParticle, shouldUseTransparent,
+} from './physics.js';
+import { computePieceWeights, computeCameraGoal } from './director.js';
 import { SCENES, TOTAL_DUR } from './curriculum.js';
 import { state, runtime, renderTex } from './state.js';
 import {
+  isSoftwareGl, renderFrame, afterDraw,
   renderer, scene, camera, controls,
+  hemiLight, keyLight, rimLight, plumeLight,
   skyMat, starMat, limbMat, waterMat,
   padGroup, holdArms, cloudSprites,
-  rocket, rocketBodyMat, rocketTrimMat, rocketRedMat, plumeMat,
-  ghostRocket, ghostBodyMat, ghostRingMat, ghostHalo, realHalo,
+  rocket, rocketBodyMat, rocketTrimMat, rocketRedMat, plumePivot, plumeGroup, plumeMat, rcsPuffs,
+  ghostRocket, ghostBodyMat,
   padSteam, smokeTrail,
 } from './world.js';
 import {
-  mathRig, updateTubeGeo, setTubeFrac,
-  launchTube, axesGroup, tAxisMat, hTickMat, hConeMat, hShaftMat, dropMat,
-  hAxisTop, tShaft, tCone,
-  anchorDot, anchorRim, focusRing, flashBead,
+  Z_MATH, CURVE_T_MIN, CURVE_T_MAX,
+  mathRig, updateTubeGeo, setTubeRange,
+  launchTube, updateLaunchTrace, axesGroup, gridMinorMat, gridMajorMat,
+  tAxisMat, hTickMat, hConeMat, hShaftMat, dropMat,
+  hAxisTop, hShaft, tShaft, tCone,
+  anchorDot, spotGlow, spotGlowMat, flashBead,
   trueDash, p0Tube, p1Tube, p2Tube, p3Tube, ghostTubes,
   pivotBar, pivotRodMat,
   bandP1, bandP2, bandP3, updateRibbonBand,
   slopeTri,
-  gapCaliper, gapMat, gapBar, gapCapTop, gapCapBot, guideGeo, guideLine,
+  gapCaliper, gapMat, gapBraceMesh, gapBridgeTop, gapBridgeBot, bridgeMat, guideGeo, guideLine,
   tipTrue, tipP0, tipP1, tipP2, tipP3,
-  altGroup, altCenterDot, altProbeDot, setAltCurve,
+  updateStrobeGuides, updateStepBlocks,
+  altGroup, altWallMat, altCenterDot, altProbeDot, setAltCurve,
 } from './math-rig.js';
+import {
+  resolveEffectiveStage, formatAnchorSpec, formatAxisSpec,
+  formatRocketTipSpec, formatForecastTipSpec, formatAllTipSpec,
+  formatGapSpec, formatSlopeLabels, formatErrorBandSpec,
+} from './notation.js';
+import { computeCurlyBracePoints } from './lab-math.js';
+import { playErrorTone } from './audio.js';
+import {
+  updateSafeCorridor, updateMicroGrid,
+  updateLagrangeFunnel, updatePendulumRig,
+} from './spatial-lab.js';
 import { beginLabels, putLabel, endLabels } from './labels.js';
 import { linkedInsetEl, drawProofPlate } from './inset.js';
 import {
@@ -36,27 +57,158 @@ import {
 } from './ui.js';
 
 // ============================================================================
-// 7. MAIN ANIMATION LOOP (Zero Jumps, Zero Washouts, Live 3D Continuity!)
+// 7. MAIN ANIMATION LOOP (Physically Consistent Atmosphere, Lighting & Motion)
 // ============================================================================
 let lastC2 = 0.5, lastC3 = 1 / 6;
+let lastZoomMag = 1;
+let lastBraceSig = '';
+let smoothSpace = 0;
+let lastGapDeg = null;
+let rcsPulse = 0;
+let wasC2Locked = false;
+let wasC3Locked = false;
+let wasN7Locked = false;
+
+// Pre-allocated scratch helpers (zero per-frame allocations)
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _tmpTan = new THREE.Vector3();
+const _tmpVec = new THREE.Vector3();
+const _fogDayCol = new THREE.Color().setRGB(0.81, 0.87, 0.91, THREE.SRGBColorSpace);
+const _fogSpaceCol = new THREE.Color().setRGB(0.24, 0.40, 0.58, THREE.SRGBColorSpace);
+const _inkDark = new THREE.Color(0x1b2733);
+const _inkLight = new THREE.Color(0xf1f6fb);
+const _smokeCool = new THREE.Color(0xdbe4ee);
+const _smokeWarm = new THREE.Color(0xf5d6b0);
+const _steamCool = new THREE.Color(0xeef2f6);
+const _steamWarm = new THREE.Color(0xfcdab0);
+const _p0Col = new THREE.Color(COLORS.p0);
+const _p1Col = new THREE.Color(COLORS.p1);
+const _camShakeOff = new THREE.Vector3();
+
+const _gridDayMinor = new THREE.Color(0x283848);
+const _gridDayMajor = new THREE.Color(0x1f3042);
+const _gridSpaceMinor = new THREE.Color(0x6d93b5);
+const _gridSpaceMajor = new THREE.Color(0x98bee0);
+const _camGoalPos = new THREE.Vector3();
+const _camGoalLook = new THREE.Vector3();
+const _spotTarget = new THREE.Vector3();
+const _lastGapAnchor = new THREE.Vector3();
+let _lastSpotKey = null;
+let _wasSpotVisible = false;
+
 renderDrawers();
 renderHeroCard(SCENES[0], 0);
 window.addEventListener('load', () => { renderHeroCard(); renderDrawers(); });
 
+let activePiece = null;
 function pieceAlpha(base, piece) {
-  if (base <= 0.01) return 0;
-  if (!state.hoverPiece) return base;
-  return state.hoverPiece === piece ? Math.min(1, base + 0.25) : base * 0.22;
+  return computePieceWeights({ activePiece, hoverPiece: state.hoverPiece, piece, base });
 }
 
+function setRocketMaterialOpacity(vis) {
+  const tr = shouldUseTransparent(vis);
+  for (const m of [rocketBodyMat, rocketTrimMat, rocketRedMat]) {
+    if (m.transparent !== tr) {
+      m.transparent = tr;
+      m.depthWrite = !tr;
+      m.needsUpdate = true;
+    }
+    m.opacity = vis;
+  }
+}
+
+function scheduleNext() {
+  if (isSoftwareGl) afterDraw(animate);
+  else requestAnimationFrame(animate);
+}
+
+// ── Direct 3D Raycast Manipulation (grab forecast bead to bend P₂/P₃, or drag t-axis!) ──
+const _raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -PAD_Z);
+const _hitPt = new THREE.Vector3();
+let _dragKind = null; // 'c2' | 'c3' | 't' | null
+
+function pointerToMath(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  _raycaster.setFromCamera(_ndc, camera);
+  if (!_raycaster.ray.intersectPlane(_dragPlane, _hitPt)) return null;
+  return {
+    t: _hitPt.x / M_SX,
+    h: (_hitPt.y - (CLOUD_BASE_Y - M_SY)) / M_SY,
+  };
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || runtime.lastEvSnap?.plate === 'wall') return;
+  const evS = runtime.lastEvSnap;
+  if (!evS || (evS.axesAlpha ?? 0) < 0.4) return;
+  const m = pointerToMath(e.clientX, e.clientY);
+  if (!m) return;
+  const tNow = evS.drawT ?? 1.5;
+  if (Math.abs(tNow) > 0.25 && Math.abs(m.t - tNow) < 0.16) {
+    const yP2 = taylorE(tNow, 2, evS.c2 ?? 0.5);
+    const yP3 = taylorE(tNow, 3, evS.c2 ?? 0.5, evS.c3 ?? 1 / 6);
+    if ((evS.showP3 ?? 0) > 0.4 && Math.abs(m.h - yP3) < 0.26) _dragKind = 'c3';
+    else if ((evS.showP2 ?? 0) > 0.4 && Math.abs(m.h - yP2) < 0.26) _dragKind = 'c2';
+  }
+  if (!_dragKind && Math.abs(m.h) < 0.22 && m.t >= -1.35 && m.t <= 1.55) {
+    _dragKind = 't';
+  }
+  if (_dragKind) {
+    controls.enabled = false;
+    renderer.domElement.style.cursor = _dragKind === 't' ? 'ew-resize' : 'ns-resize';
+    renderer.domElement.setPointerCapture?.(e.pointerId);
+  }
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!_dragKind) return;
+  const m = pointerToMath(e.clientX, e.clientY);
+  if (!m) return;
+  const evS = runtime.lastEvSnap;
+  const tNow = evS?.drawT ?? 1.5;
+  if (_dragKind === 't') {
+    const nt = clamp(m.t, -1.25, 1.5);
+    state.overrideT = nt;
+    state.playing = false; btnPlay.textContent = '▶';
+    playErrorTone({ enabled: state.soundOn, error: Math.abs(Math.exp(nt) - taylorE(nt, evS.gapDeg ?? 1, evS.c2, evS.c3)), locked: Math.abs(nt) < 0.08 });
+  } else if (_dragKind === 'c2' && Math.abs(tNow) > 0.2) {
+    const c2Next = clamp((m.h - 1 - tNow) / (tNow * tNow), -0.2, 1.25);
+    if (state.mode === 'exercise') state.c2 = c2Next;
+    else { state.lessonC2 = c2Next; state.overrideC2 = c2Next; }
+    const hit = Math.abs(c2Next - 0.5) < 0.03;
+    playErrorTone({ enabled: state.soundOn, error: Math.abs(2 * c2Next - 1), locked: hit && !wasC2Locked });
+    wasC2Locked = hit;
+  } else if (_dragKind === 'c3' && Math.abs(tNow) > 0.2) {
+    const c3Next = clamp((m.h - 1 - tNow - (evS.c2 ?? 0.5) * tNow * tNow) / (tNow * tNow * tNow), -0.1, 0.55);
+    if (state.mode === 'exercise') state.c3 = c3Next;
+    else { state.overrideC3 = c3Next; }
+    const hit = Math.abs(c3Next - 1 / 6) < 0.02;
+    playErrorTone({ enabled: state.soundOn, error: Math.abs(6 * c3Next - 1), locked: hit && !wasC3Locked });
+    wasC3Locked = hit;
+  }
+});
+
+const endDrag = () => {
+  if (!_dragKind) return;
+  _dragKind = null;
+  controls.enabled = true;
+  renderer.domElement.style.cursor = '';
+};
+renderer.domElement.addEventListener('pointerup', endDrag);
+renderer.domElement.addEventListener('pointercancel', endDrag);
+
 let last = performance.now();
-function animate(now) {
-  requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (now - last) / 1000);
+function animate(now = performance.now()) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
   last = now;
   const sec = now / 1000;
   waterMat.uniforms.uTime.value = sec;
   plumeMat.uniforms.uTime.value = sec;
+  altWallMat.uniforms.uTime.value = sec;
 
   beginLabels();
 
@@ -66,8 +218,16 @@ function animate(now) {
     ribbonP1: 0, ribbonP2: 0, ribbonP3: 0, showSlopeTri: 0, pivotT: null,
     plate: null, plateAlpha: 0, gapDeg: null, focusA: 0, flashCurve: null, flashU: 0,
     showGhosts: false, ghostN: 0, showAllTips: false,
+    strobeAlpha: 0, stepBlocksAlpha: 0, stepBlocksProgress: 0,
   };
   let useAlt = false;
+  let curSceneId = 'b01';
+  let curAltMode = null;
+  let curSceneU = 0;
+  let curFogMystery = false;
+  let curBeatStage = 4;
+  let activeAnchor = 'ptA';
+  activePiece = null;
 
   if (state.mode === 'lesson') {
     if (state.playing && !runtime.scrub) {
@@ -75,8 +235,16 @@ function animate(now) {
       if (state.elapsed >= TOTAL_DUR) { state.elapsed = TOTAL_DUR; state.playing = false; btnPlay.textContent = '▶'; }
     }
     const { s, idx, u } = getScene();
+    curSceneId = s.id;
+    curAltMode = s.altMode || null;
+    curSceneU = u;
+    curFogMystery = Boolean(s.fogMystery);
+    curBeatStage = s.notationStage ?? 0;
     let pIdx = 0;
     for (let i = 0; i < s.phrases.length; i++) if (u >= s.phrases[i].at) pIdx = i;
+    const activePh = s.phrases[clamp(pIdx, 0, s.phrases.length - 1)];
+    activePiece = state.hoverPiece ? null : (activePh?.piece || null);
+    activeAnchor = state.hoverAnchor || activePh?.anchor || 'ptA';
     if (idx !== state.lastIdx || pIdx !== state.lastPhrase) {
       if (idx !== state.lastIdx) {
         state.lastIdx = idx;
@@ -84,7 +252,7 @@ function animate(now) {
         state.hoverAnchor = null;
         runtime.lastReadoutHtml = '';
         clearOverrides();
-        setCam(s.cam);
+        if (!state.followTeacher) setCam(s.cam);
         topScene.textContent = `Taylor Series 3D · ${s.label}`;
         renderDrawers();
       }
@@ -95,7 +263,6 @@ function animate(now) {
     trayProgFill.style.width = `${(uBeat * 100).toFixed(1)}%`;
     trayProgFill.classList.toggle('is-settle', uBeat > s.raw / s.dur);
     ev = Object.assign(ev, s.eval(u));
-    // Apply active live whatIf counterfactual directly to the 3D scene & proof plates!
     if (state.activeWhatIf !== null && s.whatIf?.[state.activeWhatIf]) {
       const wi = s.whatIf[state.activeWhatIf];
       if (wi.key === 'backT') { ev.drawT = wi.val; ev.gapDeg = 1; }
@@ -104,24 +271,24 @@ function animate(now) {
       if (wi.key === 'degN') { ev.showGhosts = true; ev.ghostN = wi.val; ev.gapDeg = wi.val; }
       if (wi.key === 'geomN') { ev.altN = wi.val; }
     }
-    // Render Steps 8–10 alternate curves seamlessly inside the same 3D sky!
     if (s.altMode) {
       if (s.altMode === 'cosSym') {
         useAlt = true;
         const n = ev.altN ?? 4;
         setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null);
-        putLabel('cos-sym', new THREE.Vector3(10, 29 + 7.2, PAD_Z + 0.5), renderTex(`\\cos(x)\\;\\text{vs}\\;\\textcolor{#265c48}{T_{${n}}(x)}\\;\\text{(even)}`), 'is-card', HEX.p2, '', 0, -10, 1);
+        putLabel('cos-sym', _tmpVec.set(10, 29 + 7.2, PAD_Z + 0.5), renderTex(`\\cos(x)\\;\\text{vs}\\;\\textcolor{#265c48}{T_{${n}}(x)}\\;\\text{(even)}`), 'is-card', HEX.p2, '', 0, -10, 1, activeAnchor === 'altCenter');
       } else if (s.altMode === 'cosShift') {
         useAlt = true;
         const a = ev.altA ?? 0;
         setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null);
-        putLabel('alt-a', new THREE.Vector3(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1);
+        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1, activeAnchor === 'altCenter');
       } else if (s.altMode === 'geomWall') {
         useAlt = true;
         const n = ev.altN ?? state.lessonGeomN;
-        setAltCurve((x) => (Math.abs(1 - x) < 0.08 ? NaN : 1 / (1 - x)), (x) => taylorGeom(x, n), null, -1.6, 1.5, 4.2, 8.2, null, [1.2, Math.min(3.1, taylorGeom(1.2, n))], { pole: 1.0 });
-        putLabel('pole-w', new THREE.Vector3(10 + 8.2, 29 + 11.5, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{\\text{pole }x = +1}`), 'is-card', HEX.err, '', 0, 0, 1);
-        putLabel('pole-m', new THREE.Vector3(10 - 8.2, 29 + 11.5, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{\\text{mirror }x = -1}`), 'is-card', HEX.p0, '', 0, 0, 0.96);
+        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+        putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1, activeAnchor === 'altPole');
+        putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
+        putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
       } else if (s.altMode === 'explorer') {
         const c = state.expCurve, n = state.expN;
         if (c === 'exp') {
@@ -131,7 +298,12 @@ function animate(now) {
           useAlt = true;
           if (c === 'cos') setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null);
           else if (c === 'sin') setAltCurve(Math.sin, (x) => taylorSin(x, n), null, -2.8, 2.8, 5.2, 4.4, [0, 0], null, null);
-          else setAltCurve((x) => (Math.abs(1 - x) < 0.08 ? NaN : 1 / (1 - x)), (x) => taylorGeom(x, n), null, -1.6, 1.5, 4.2, 8.2, null, [1.2, Math.min(3.1, taylorGeom(1.2, n))], { pole: 1.0 });
+          else {
+            setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+            putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1);
+            putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
+            putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
+          }
         }
       }
     }
@@ -141,7 +313,7 @@ function animate(now) {
   } else if (state.mode === 'example') {
     if (state.exTask === 0) {
       ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.axesAlpha = 1; ev.tAxisGrow = 1;
-      ev.cloudLift = state.exReveal ? 0.96 : 0.14;
+      ev.cloudLift = state.exReveal ? 1.0 : 0.14;
       ev.showP0 = state.exDeg === 0 ? 1 : 0.3;
       ev.showP1 = state.exDeg >= 1 ? (state.exDeg === 1 ? 1 : 0.45) : 0;
       ev.showP2 = state.exDeg >= 2 ? (state.exDeg === 2 ? 1 : 0.55) : 0;
@@ -150,25 +322,23 @@ function animate(now) {
       ev.gapDeg = state.exReveal ? state.exDeg : null;
       topScene.textContent = 'Taylor Series 3D · Blind Forecast';
     } else {
-      useAlt = true; ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 0.96;
+      useAlt = true; ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 1.0;
       if (state.exTask === 1) {
         const a = state.cosA;
         setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null);
-        putLabel('alt-a', new THREE.Vector3(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1);
-        putLabel('alt-g', new THREE.Vector3(10 + 3.0 * 4.4, 29 + taylorCos(3.0, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{stale }a=0\\text{ ghost}`), '', HEX.p1, '', 0, 12, 0.92);
+        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1);
+        putLabel('alt-g', _tmpVec.set(10 + 3.0 * 4.4, 29 + taylorCos(3.0, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{stale }a=0\\text{ ghost}`), '', HEX.p1, '', 0, 12, 0.92);
         topScene.textContent = 'Taylor Series 3D · Recenter cos(x)';
       } else {
-        const n = state.geomN;
-        setAltCurve((x) => (Math.abs(1 - x) < 0.08 ? NaN : 1 / (1 - x)), (x) => taylorGeom(x, n), null, -1.6, 1.5, 4.2, 8.2, null, [1.2, Math.min(3.1, taylorGeom(1.2, n))], { pole: 1.0 });
-        putLabel('pole-w', new THREE.Vector3(10 + 8.2, 29 + 11.5, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{\\text{pole }x = +1}`), 'is-card', HEX.err, '', 0, 0, 1);
-        putLabel('pole-m', new THREE.Vector3(10 - 8.2, 29 + 11.5, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{\\text{mirror }x = -1}`), 'is-card', HEX.p0, '', 0, 0, 0.96);
-        putLabel('pole-in', new THREE.Vector3(10 + 0.5 * 8.2, 29 + 2 * 4.2 - 2.0, PAD_Z + 0.5), renderTex(`x=0.5 \\to ${taylorGeom(0.5, n).toFixed(3)}`), '', HEX.p2, '', 0, 12, 1);
-        putLabel('pole-out', new THREE.Vector3(10 + 1.2 * 8.2, 29 + Math.min(3.1, taylorGeom(1.2, n)) * 4.2, PAD_Z + 0.5), renderTex(`x=1.2 \\to ${taylorGeom(1.2, n).toFixed(1)}`), '', HEX.err, '', 42, -6, 1);
-        topScene.textContent = 'Taylor Series 3D · Convergence Wall';
+        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, state.geomN), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+        putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1);
+        putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
+        putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
+        topScene.textContent = 'Taylor Series 3D · Real-Line Cliff';
       }
     }
   } else {
-    ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 0.96;
+    ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 1.0;
     if (state.taskIdx < 2) {
       ev.axesAlpha = 1; ev.tAxisGrow = 1; ev.showTrue = 1; ev.showP1 = 0.45;
       ev.c2 = state.taskIdx === 0 ? state.c2 : 0.5;
@@ -183,307 +353,598 @@ function animate(now) {
       useAlt = true;
       if (state.taskIdx === 2) {
         setAltCurve(Math.cos, (x) => 1 + state.cosC2 * x * x, null, -2.5, 2.5, 5.8, 5.4, [0, 1], null, null);
-        putLabel('cos-p', new THREE.Vector3(10, 29 + 5.8 + 1.8, PAD_Z + 0.5), renderTex(`P(x) = 1 + (${state.cosC2.toFixed(2)})x^2`), 'is-card', HEX.p2, '', 0, -10, 1);
+        putLabel('cos-p', _tmpVec.set(10, 29 + 5.8 + 1.8, PAD_Z + 0.5), renderTex(`P(x) = 1 + (${state.cosC2.toFixed(2)})x^2`), 'is-card', HEX.p2, '', 0, -10, 1);
         topScene.textContent = 'Taylor Series 3D · Exercise 3/4 (cos)';
       } else {
         const th = state.sinTheta;
         setAltCurve(Math.sin, (x) => x, (x) => taylorSin(x, 3), -0.4, 2.0, 6.2, 7.6, [0, 0], [th, Math.sin(th)], null);
-        putLabel('sin-t', new THREE.Vector3(10 + th * 7.6, 29 + Math.sin(th) * 6.2, PAD_Z + 0.5), renderTex(`\\theta = ${th.toFixed(2)},\\;\\Delta = ${Math.abs(Math.sin(th) - th).toFixed(3)}`), 'is-card', HEX.err, '', 16, -24, 1);
+        putLabel('sin-t', _tmpVec.set(10 + th * 7.6, 29 + Math.sin(th) * 6.2, PAD_Z + 0.5), renderTex(`\\theta = ${th.toFixed(2)},\\;\\Delta = ${Math.abs(Math.sin(th) - th).toFixed(3)}`), 'is-card', HEX.err, '', 16, -24, 1);
         topScene.textContent = 'Taylor Series 3D · Exercise 4/4 (sin)';
       }
     }
   }
+  if (state.mode !== 'lesson') {
+    activeAnchor = runtime.activeAnchorKey || 'ptA';
+    curBeatStage = 4;
+  }
+  const effectiveStage = resolveEffectiveStage(curBeatStage, state.labelLens);
+  const specHtml = (spec) => (!spec ? '' : spec.kind === 'tex' ? renderTex(spec.raw) : spec.raw);
 
-  // Dual-phase rocket continuity:
-  //   (A) Launch Phase (s1–s2): 90° vertical liftoff -> smooth pitchover -> LOCKED fade into clouds at A!
-  //   (B) Cloud-Lift Analysis (s3–s8, Example 1/3, Exercise 1–2): Real rocket REAPPEARS at the tip of true eᵗ,
-  //       and the translucent Ghost Forecast rocket tracks the active Pₙ(t) tip (matching the 2D studio!).
+  // Detect Taylor degree switches to fire subtle RCS attitude puffs
+  if (ev.gapDeg !== lastGapDeg && ev.gapDeg !== null) {
+    lastGapDeg = ev.gapDeg;
+    rcsPulse = 1.0;
+  }
+  rcsPulse = Math.max(0, rcsPulse - dt * 1.45);
+
+  // Dual-phase rocket continuity with smooth scale handoff & nozzle gimbal
   const inSkyMath = !useAlt && ev.axesAlpha > 0.5 && Math.abs(ev.drawT) > 0.04;
+  let rocketVis = 0;
+  let rocketAlt = 1;
+  let accelFactor = 1;
   if (!inSkyMath) {
     const uC = clamp(ev.launchU, 0, 1);
     const rp = ev.launchU <= 1.0 ? launchPos(uC) : H_END.clone().addScaledVector(M_END, (ev.launchU - 1.0) * 32);
     const rtan = ev.launchU <= 1.0 ? launchTan(uC) : M_END;
     rocket.position.copy(rp);
-    rocket.scale.setScalar(2.05);
-    rocket.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), rtan);
-    const vis = useAlt ? 0 : clamp(1 - (rp.y - (CLOUD_BASE_Y - 2.0)) / CLOUD_FADE_SPAN, 0, 1);
-    rocketBodyMat.opacity = vis; rocketTrimMat.opacity = vis; rocketRedMat.opacity = vis;
-    plumeMat.uniforms.uOpacity.value = ev.ignited ? vis : 0;
-    rocket.visible = vis > 0.02;
-    realHalo.visible = false;
-    ghostRocket.visible = false; ghostHalo.visible = false;
+    rocket.scale.setScalar(computeRocketScale(ev.launchU, ev.cloudLift, false));
+    rocket.quaternion.setFromUnitVectors(_upAxis, rtan);
+    rocketVis = useAlt ? 0 : clamp(1 - (rp.y - (CLOUD_BASE_Y - 2.0)) / CLOUD_FADE_SPAN, 0, 1);
+    rocketAlt = rp.y;
+    accelFactor = 0.7 + uC * 0.9;
+    setRocketMaterialOpacity(rocketVis);
+    rocket.visible = rocketVis > 0.02;
+    ghostRocket.visible = false;
   } else {
     const tTip = ev.drawT;
-    // Real rocket emerges seamlessly as cloud veil lifts over the forecast zone!
     const revealVis = clamp(ev.showTrue * easeOut(clamp(ev.cloudLift * 1.45, 0, 1)), 0, 1);
-    const realPt = mathToWorld(tTip, Math.exp(tTip), 0.34);
-    const realTan = new THREE.Vector3(M_SX, Math.exp(tTip) * M_SY, 0).normalize();
-    rocket.scale.setScalar(1.88);
-    rocket.position.copy(realPt).addScaledVector(realTan, -1.32);
-    rocket.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), realTan);
-    rocketBodyMat.opacity = revealVis; rocketTrimMat.opacity = revealVis; rocketRedMat.opacity = revealVis;
-    plumeMat.uniforms.uOpacity.value = revealVis * 0.85;
+    const realPt = mathToWorld(tTip, Math.exp(tTip), Z_MATH);
+    _tmpTan.set(M_SX, Math.exp(tTip) * M_SY, 0).normalize();
+    const rScale = computeRocketScale(ev.launchU, ev.cloudLift, true);
+    rocket.scale.setScalar(rScale);
+    // Align the bell nozzle exit dead-on the exact mathematical point (t, e^t)
+    rocket.position.copy(realPt).addScaledVector(_tmpTan, 0.19 * rScale);
+    rocket.quaternion.setFromUnitVectors(_upAxis, _tmpTan);
+    rocketVis = revealVis;
+    rocketAlt = realPt.y;
+    accelFactor = clamp(Math.exp(tTip) * 0.38, 0.7, 2.0);
+    setRocketMaterialOpacity(revealVis);
     rocket.visible = revealVis > 0.02;
-    realHalo.visible = revealVis > 0.2;
-    realHalo.position.set(realPt.x, realPt.y, realPt.z + 0.14);
-    realHalo.material.opacity = revealVis * 0.78;
 
-    // Ghost Forecast rocket riding the active approximation Pₙ(t) tip!
     const fDeg = ev.gapDeg !== null ? ev.gapDeg : (ev.showP3 > 0.4 ? 3 : ev.showP2 > 0.4 ? 2 : ev.showP1 > 0.4 ? 1 : 0);
     const fColors = [COLORS.p0, COLORS.p1, COLORS.p2, COLORS.p3];
     const fHex = [HEX.p0, HEX.p1, HEX.p2, HEX.p3];
     const degClamped = clamp(fDeg, 0, 3);
     const fVal = taylorE(tTip, fDeg, ev.c2, ev.c3);
     const fSlope = taylorEDeriv(tTip, fDeg, ev.c2, ev.c3);
-    const fPt = mathToWorld(tTip, fVal, 0.28);
-    const fTan = new THREE.Vector3(M_SX, fSlope * M_SY, 0).normalize();
-    const showGhost = ev.drawT > 0.18 && (ev.showP0 > 0.2 || ev.showP1 > 0.2 || ev.showP2 > 0.2 || ev.showP3 > 0.2);
+    const fPt = mathToWorld(tTip, fVal, Z_MATH + degClamped * 0.01);
+    _tmpTan.set(M_SX, fSlope * M_SY, 0).normalize();
+    const showGhost = Math.abs(ev.drawT) > 0.18 && (ev.showP0 > 0.2 || ev.showP1 > 0.2 || ev.showP2 > 0.2 || ev.showP3 > 0.2);
     ghostRocket.visible = showGhost;
-    ghostHalo.visible = showGhost;
     if (showGhost) {
       ghostBodyMat.color.setHex(fColors[degClamped]);
-      ghostRingMat.color.setHex(fColors[degClamped]);
-      ghostRocket.position.copy(fPt).addScaledVector(fTan, -1.24);
-      ghostRocket.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fTan);
-      ghostHalo.position.set(fPt.x, fPt.y, fPt.z + 0.12);
-      // Unified single textbook KaTeX callout on the active ghost Forecast rocket (zero duplicate pills!)
+      // Seat ghost aft skirt cleanly on the exact forecast tip dot (t, P_n(t))
+      ghostRocket.position.copy(fPt).addScaledVector(_tmpTan, -0.04);
+      ghostRocket.quaternion.setFromUnitVectors(_upAxis, _tmpTan);
       if (fDeg <= 3 && !ev.showAllTips) {
-        const fTex = `\\text{Forecast }\\textcolor{${fHex[degClamped]}}{P_{${degClamped}}(${tTip.toFixed(2)})} = ${fVal.toFixed(2)}`;
-        putLabel('fc-tag', fPt, renderTex(fTex), 'is-card', fHex[degClamped], `p${degClamped}`, 96, -2, 0.98);
+        const fcSpec = formatForecastTipSpec(effectiveStage, degClamped, tTip, fVal, fHex[degClamped]);
+        const platePush = ev.plate && tTip > 0 && tTip < 0.78;
+        putLabel('fc-tag', fPt, specHtml(fcSpec), 'is-card', fHex[degClamped], `p${degClamped}`, platePush ? -102 : (tTip < 0 ? -102 : 102), platePush ? 28 : -2, 0.98, activeAnchor === 'forecast');
       }
     }
   }
-  holdArms.forEach((a) => { a.rotation.z = -a.userData.side * ev.arms * 0.85; });
-  const beacon = padGroup.getObjectByName('beacon'); if (beacon) beacon.visible = Math.sin(sec * 4.5) > -0.15;
 
-  // Pad steam & soft curved smoke trail
-  padSteam.forEach((sp) => {
-    const cyc = (sec * 0.52 + sp.userData.phase) % 1;
-    const active = ev.ignited && ev.launchU < 0.85;
-    if (!active) { sp.visible = false; return; }
-    const rad = 1.2 + cyc * 7.2;
-    sp.position.set(PAD_X + Math.cos(sp.userData.ang) * rad, 0.8 + cyc * 1.5, PAD_Z + Math.sin(sp.userData.ang) * rad * 0.55);
-    sp.scale.set(2.8 + cyc * 5.0, 1.8 + cyc * 2.6, 1);
-    sp.material.opacity = Math.sin(cyc * Math.PI) * 0.72;
-    sp.visible = true;
-  });
-  const uMax = Math.min(ev.launchU, 1.0);
-  smokeTrail.forEach((sp) => {
-    if (!ev.ignited || uMax < 0.04) { sp.visible = false; return; }
-    const uu = sp.userData.frac * uMax, pos = launchPos(uu);
-    const fadeTop = clamp(1 - (pos.y - (CLOUD_BASE_Y - 2.2)) / 5.5, 0, 1);
-    const age = 1 - sp.userData.frac;
-    sp.position.set(pos.x + Math.sin(sec * 0.5 + uu * 6) * age * 0.55, pos.y, pos.z + 0.15);
-    const sz = 1.1 + age * 2.4; sp.scale.set(sz, sz * 0.9, 1);
-    sp.material.opacity = clamp((0.30 + sp.userData.frac * 0.45) * fadeTop, 0, 0.68);
+  // Altitude-aware expanding plume (softened in sky-math close-ups so ink curves shine!)
+  const plumeSt = computePlumeState({ altitude: rocketAlt, accelFactor, ignited: ev.ignited, visibility: rocketVis, inSkyMath });
+  plumePivot.rotation.z = computeNozzleGimbal(ev.launchU, inSkyMath, sec);
+  plumeGroup.scale.set(plumeSt.radiusScale, plumeSt.lengthScale, plumeSt.radiusScale);
+  plumeGroup.visible = plumeSt.opacity > 0.02;
+  plumeMat.uniforms.uOpacity.value = plumeSt.opacity;
+  plumeMat.uniforms.uDiamond.value = plumeSt.diamondSharpness;
+  plumeMat.uniforms.uGlow.value = plumeSt.coreGlow;
+
+  // Dynamic flickering warm ignition PointLight (lights apron, gantry, steam & lagoon)
+  const flicker = 0.86 + 0.14 * Math.sin(sec * 37.0) + 0.08 * Math.cos(sec * 59.0);
+  const padProx = clamp(1 - (rocketAlt - 1.0) / 14.0, 0, 1);
+  if (ev.ignited && !useAlt && padProx > 0.02) {
+    plumeLight.position.set(rocket.position.x, Math.max(1.2, rocket.position.y - 1.2), rocket.position.z + 0.4);
+    plumeLight.intensity = 44.0 * padProx * flicker * rocketVis;
+  } else {
+    plumeLight.intensity = 0;
+  }
+  const ignStrength = ev.ignited && !useAlt ? clamp(1 - (ev.launchU - 0.15) / 0.95, 0, 1) : 0;
+  waterMat.uniforms.uIgnition.value = ignStrength * 0.9;
+  waterMat.uniforms.uPlumePower.value = padProx * (ev.ignited && !useAlt ? flicker : 0);
+
+  // Subtle RCS cold-gas attitude puffs on pitchover & degree transitions
+  const rcsActive = (rcsPulse > 0.04 && rocket.visible) || (!inSkyMath && ev.launchU > 0.25 && ev.launchU < 0.72 && rocket.visible);
+  rcsPuffs.forEach((sp, i) => {
+    if (!rcsActive) { sp.visible = false; return; }
+    const age = rcsPulse > 0.04 ? (1 - rcsPulse) : ((sec * 2.2 + sp.userData.phase) % 1);
+    const side = sp.userData.side;
+    _tmpVec.set(side * (0.42 + age * 1.1), 1.08 + age * 0.25, 0).applyQuaternion(rocket.quaternion).add(rocket.position);
+    sp.position.copy(_tmpVec);
+    const sz = 0.45 + age * 1.4;
+    sp.scale.set(sz, sz, 1);
+    sp.material.opacity = Math.sin(age * Math.PI) * (rcsPulse > 0.04 ? 0.55 : 0.26) * rocketVis;
     sp.visible = sp.material.opacity > 0.02;
   });
 
-  // ONE physically consistent sky across the entire 00:00 → 03:26 animation & all modes:
-  // Earth's Rayleigh blue limb and quiet deep space always sit above the cloud deck;
-  // clouds part smoothly at b03 and stay parted for ALL sky-math beats (eᵗ, cos, sin, 1/(1−x)).
-  const spaceBlend = 1.0;
-  skyMat.uniforms.uSpace.value = spaceBlend;
-  starMat.opacity = 0.82;
-  limbMat.uniforms.uOpacity.value = 0.42;
-  document.body.classList.add('in-space');
+  holdArms.forEach((a) => { a.rotation.z = -a.userData.side * ev.arms * 0.85; });
+  const beacon = padGroup.getObjectByName('beacon');
+  if (beacon) beacon.visible = Math.sin(sec * 4.5) > -0.15;
 
-  // Keep rich high-contrast textbook print inks over bright clouds; only lift top h-axis cone inside deep space!
-  hShaftMat.uniforms.uSpace.value = spaceBlend;
-  hConeMat.color.lerpColors(new THREE.Color(0x1b2733), new THREE.Color(0xf1f6fb), clamp((spaceBlend - 0.18) / 0.47, 0, 1));
-  p0Tube.material.color.setHex(COLORS.p0);
-  p1Tube.material.color.setHex(COLORS.p1);
-  p2Tube.material.color.setHex(COLORS.p2);
-  p3Tube.material.color.setHex(COLORS.p3);
-  gapMat.color.setHex(COLORS.err);
-  trueDash.children.forEach((c) => c.material.color.setHex(COLORS.true));
-
-  // Clear upper clouds smoothly above y = 26 while preserving the solid luminous cloud rim below!
-  cloudSprites.forEach((sp) => {
-    const dx = (sp.userData.x - 13.0) / 48.0;
-    const dy = (sp.userData.y - 31.0) / 18.0;
-    const inZone = clamp(1 - Math.hypot(dx, dy) * 0.85, 0, 1);
-    const highClear = clamp((sp.userData.y - 25.0) / 9.0, 0, 1);
-    const thin = Math.max(inZone * 0.86, highClear * 0.90);
-    sp.material.opacity = sp.userData.baseOp * (1 - ev.cloudLift * thin);
+  // Pad deluge steam (warm-tinted by ignition plume near flame trench)
+  padSteam.forEach((sp) => {
+    const cyc = (sec * 0.52 + sp.userData.phase) % 1;
+    const active = ev.ignited && ev.launchU < 0.88 && !useAlt;
+    if (!active) { sp.visible = false; return; }
+    const rad = 1.1 + cyc * 7.8;
+    sp.position.set(PAD_X + Math.cos(sp.userData.ang) * rad, 0.85 + cyc * 1.85, PAD_Z + Math.sin(sp.userData.ang) * rad * 0.55);
+    sp.scale.set(2.9 + cyc * 5.6, 1.9 + cyc * 2.9, 1);
+    sp.material.color.lerpColors(_steamCool, _steamWarm, clamp(1 - cyc * 1.15, 0, 1) * padProx);
+    sp.material.opacity = Math.sin(cyc * Math.PI) * 0.72;
+    sp.visible = true;
   });
 
-  // Switch cleanly between main eᵗ launch math rig and alternate Example/Exercise sky curves
+  // Advected buoyant smoke trail (starts cleanly aft of the hot flame cone, drifts gently downwind)
+  const uMax = Math.max(0, Math.min(ev.launchU, 1.0) - (inSkyMath ? 0 : 0.032));
+  smokeTrail.forEach((sp) => {
+    if (!ev.ignited || uMax < 0.04 || useAlt) { sp.visible = false; return; }
+    const uu = sp.userData.frac * uMax;
+    const pos = launchPos(uu);
+    const sm = computeSmokeParticle({
+      frac: uu, uMax, sec, cloudBaseY: CLOUD_BASE_Y,
+      baseX: pos.x, baseY: pos.y, baseZ: pos.z + 0.15,
+    });
+    sp.position.set(sm.x, sm.y, sm.z);
+    sp.scale.set(sm.size, sm.size * 0.92, 1);
+    sp.material.color.lerpColors(_smokeCool, _smokeWarm, sm.warmMix);
+    sp.material.opacity = sm.opacity;
+    sp.visible = sm.opacity > 0.02;
+  });
+
+  // Poetic zero-equation fog-mystery marker on b01 above the cloud deck
+  if (state.mode === 'lesson' && curFogMystery && ev.cloudLift < 0.2) {
+    const qVis = clamp((ev.launchU - 0.14) / 0.28, 0.45, 1);
+    const bob = Math.sin(sec * 2.1) * 0.42;
+    putLabel('fog-q', _tmpVec.set(PAD_X + 1.2, Math.max(12.5, rocket.position.y + 4.8) + bob, PAD_Z + 0.5), `? &nbsp;Where is it now?`, 'is-mystery', '', '', 0, 0, qVis);
+  }
+
+  // Dynamic, physically consistent atmosphere (strictly driven by cloudLift / useAlt — zero daylight star leak!)
+  const rawSpaceTarget = useAlt ? 1.0 : clamp(ev.cloudLift, 0, 1);
+  smoothSpace = lerp(smoothSpace, rawSpaceTarget, clamp(dt * 4.2, 0, 1));
+  const atm = computeAtmosphereState({
+    cloudLift: smoothSpace,
+    useAlt: false,
+  });
+  const s = atm.spaceBlend;
+  skyMat.uniforms.uSpace.value = s;
+  waterMat.uniforms.uSpace.value = s;
+  starMat.uniforms.uOpacity.value = atm.starOpacity;
+  starMat.uniforms.uTime.value = sec;
+  limbMat.uniforms.uOpacity.value = atm.limbOpacity;
+  scene.fog.density = atm.fogDensity;
+  scene.fog.color.lerpColors(_fogDayCol, _fogSpaceCol, s);
+  hemiLight.intensity = atm.hemiIntensity;
+  keyLight.intensity = atm.keyIntensity;
+  rimLight.intensity = atm.rimIntensity;
+  scene.environmentIntensity = atm.envIntensity;
+  document.body.classList.toggle('in-space', s > 0.55);
+  document.body.dataset.mode = state.mode;
+  document.body.dataset.space = s.toFixed(2);
+  document.body.dataset.alt = useAlt ? '1' : '0';
+
+  // Sync ALL coordinate axes, grid, ticks, cones & drop lines uniformly from slate ink (day) to blueprint (space)
+  hShaftMat.uniforms.uSpace.value = s;
+  const inkBlend = clamp((s - 0.22) / 0.50, 0, 1);
+  hConeMat.color.lerpColors(_inkDark, _inkLight, inkBlend);
+  hTickMat.color.lerpColors(_inkDark, _inkLight, inkBlend);
+  tAxisMat.color.lerpColors(_inkDark, _inkLight, inkBlend);
+  dropMat.color.lerpColors(_inkDark, _inkLight, inkBlend);
+  gridMinorMat.color.lerpColors(_gridDayMinor, _gridSpaceMinor, inkBlend);
+  gridMajorMat.color.lerpColors(_gridDayMajor, _gridSpaceMajor, inkBlend);
+
+  // Clear cloud veil smoothly & completely behind the orbital math stage (no dirty gray streak in space!)
+  cloudSprites.forEach((sp) => {
+    const dx = (sp.userData.x - (useAlt ? 10.0 : 8.0)) / (useAlt ? 88.0 : 82.0);
+    const dy = (sp.userData.y - 28.0) / 28.0;
+    const inStage = clamp(1 - Math.hypot(dx, dy) * 0.65, 0, 1);
+    const clearAll = clamp(ev.cloudLift * 1.12, 0, 1);
+    const veilClear = Math.max(inStage * clearAll, clearAll * 0.96);
+    sp.position.x = sp.userData.x + Math.sin(sec * 0.08 * sp.userData.driftSpeed + sp.userData.driftPhase) * 2.2;
+    const camFade = clamp((camera.position.distanceTo(sp.position) - 6.0) / 14.0, 0, 1);
+    sp.material.opacity = sp.userData.baseOp * (1 - veilClear) * camFade;
+  });
+
+  // Switch cleanly between main eᵗ launch math rig and pure 2D alternate curve plate
   mathRig.visible = !useAlt;
   altGroup.visible = useAlt;
+  const pendMode = useAlt
+    ? (curAltMode === 'cosSym' || curAltMode === 'cosShift' || (state.mode === 'example' && state.exTask === 1) || (state.mode === 'exercise' && state.taskIdx === 2) || (curAltMode === 'explorer' && state.expCurve === 'cos')
+        ? 'cos'
+        : ((state.mode === 'exercise' && state.taskIdx === 3) || (curAltMode === 'explorer' && state.expCurve === 'sin') ? 'sin' : null))
+    : null;
+  const pendRes = updatePendulumRig({
+    visible: !!pendMode,
+    mode: pendMode || 'cos',
+    sec,
+    a: state.mode === 'example' ? state.cosA : (ev.altA ?? 0),
+  });
+  if (pendRes.active) {
+    putLabel('pend-lbl', _tmpVec.set(pendRes.pivot.x, pendRes.pivot.y + 1.35, pendRes.pivot.z), renderTex(`\\text{pendulum }\\theta(t)`), 'is-card', HEX.p0, '', 0, -6, 0.94);
+  }
+  if (useAlt) {
+    updateLagrangeFunnel({ visible: false, deg: 0, drawT: 0, alpha: 0 });
+  }
+  updateMicroGrid(!useAlt ? state.zoomMag : 1);
 
   if (!useAlt) {
-    // Real blue launch path trace leading right into Point A!
-    const launchFrac = clamp(ev.launchU, 0, 1);
-    setTubeFrac(launchTube, launchFrac);
-    launchTube.material.opacity = pieceAlpha(state.mode === 'lesson' && ev.axesAlpha > 0.8 ? 0.72 : 0.88, 'true');
+    const launchOp = pieceAlpha(state.mode === 'lesson' && ev.axesAlpha > 0.8 ? 0.68 : 0.82, 'true');
+    updateLaunchTrace(ev.launchU, launchOp, s, inSkyMath);
 
-    // Rebuild P₂/P₃ geometry smoothly only when interactive c₂ or c₃ changed
-    if (Math.abs(ev.c2 - lastC2) > 0.0005 || Math.abs(ev.c3 - lastC3) > 0.0005) {
-      lastC2 = ev.c2; lastC3 = ev.c3;
-      updateTubeGeo(p2Tube, (t) => taylorE(t, 2, ev.c2), 0, 1.5, 0.22);
-      updateTubeGeo(p3Tube, (t) => taylorE(t, 3, ev.c2, ev.c3), 0, 1.5, 0.26);
+    const zScale = state.zoomMag >= 100 ? 0.22 : state.zoomMag >= 10 ? 0.48 : 1.0;
+    const zoomChanged = state.zoomMag !== lastZoomMag;
+    if (zoomChanged || Math.abs(ev.c2 - lastC2) > 0.0005 || Math.abs(ev.c3 - lastC3) > 0.0005) {
+      lastC2 = ev.c2; lastC3 = ev.c3; lastZoomMag = state.zoomMag;
+      const r0 = 0.050 * zScale, r1 = 0.050 * zScale, r2 = 0.052 * zScale, r3 = 0.054 * zScale;
+      if (zoomChanged) {
+        updateTubeGeo(p0Tube, () => 1, CURVE_T_MIN, CURVE_T_MAX, Z_MATH, r0);
+        updateTubeGeo(p1Tube, (t) => 1 + t, CURVE_T_MIN, CURVE_T_MAX, Z_MATH + 0.01, r1);
+      }
+      updateTubeGeo(p2Tube, (t) => taylorE(t, 2, ev.c2), CURVE_T_MIN, CURVE_T_MAX, Z_MATH + 0.02, r2);
+      updateTubeGeo(p3Tube, (t) => taylorE(t, 3, ev.c2, ev.c3), CURVE_T_MIN, CURVE_T_MAX, Z_MATH + 0.03, r3);
     }
 
-    // 3D Axes & anchor A unfolding smoothly with 0 px jump at 00:16!
     const aa = ev.axesAlpha;
     hShaftMat.uniforms.uOpacity.value = aa * 0.94;
     hTickMat.opacity = aa * 0.94;
     hConeMat.opacity = aa * 0.94;
     tAxisMat.opacity = aa * 0.94;
     dropMat.opacity = aa * 0.78;
+    gridMinorMat.opacity = aa * lerp(0.11, 0.14, inkBlend);
+    gridMajorMat.opacity = aa * lerp(0.20, 0.26, inkBlend);
     axesGroup.visible = aa > 0.02;
-    const txLen = Math.max(0.2, 16.5 * (ev.tAxisGrow || 0.01));
-    tShaft.scale.set(1, txLen, 1);
-    tShaft.position.set(txLen / 2, CLOUD_BASE_Y - M_SY, PAD_Z + 0.1);
-    tCone.position.set(txLen + 0.25, CLOUD_BASE_Y - M_SY, PAD_Z + 0.1);
-    tCone.visible = (ev.tAxisGrow || 0) > 0.08;
-    anchorDot.visible = aa > 0.02; anchorRim.visible = aa > 0.02;
-    anchorDot.material.opacity = aa; anchorRim.material.opacity = aa;
+    const tGrow = clamp(ev.tAxisGrow || 0, 0, 1);
+    const tAxisMin = -1.5 * tGrow;
+    const tAxisMax = Math.max(0.4, 1.68 * (tGrow || 0.01));
+    const tLenWorld = Math.max(0.2, (tAxisMax - tAxisMin) * M_SX);
+    const axR = state.zoomMag >= 100 ? 0.18 : state.zoomMag >= 10 ? 0.36 : 1.0;
+    hShaft.scale.set(axR, 1, axR);
+    tShaft.scale.set(axR, tLenWorld, axR);
+    tShaft.position.set((tAxisMin + tAxisMax) * 0.5 * M_SX, CLOUD_BASE_Y - M_SY, PAD_Z + Z_MATH);
+    tCone.position.set(tAxisMax * M_SX + 0.25, CLOUD_BASE_Y - M_SY, PAD_Z + Z_MATH);
+    tCone.visible = tGrow > 0.08;
 
-    // Pulsing focusRing around A
-    if (ev.focusA > 0.02) {
-      focusRing.visible = true;
-      const p = 1 + 0.18 * Math.sin(sec * 5.0);
-      focusRing.scale.setScalar(p);
-      focusRing.material.opacity = ev.focusA * (0.45 + 0.3 * Math.sin(sec * 5.0));
-    } else focusRing.visible = false;
+    anchorDot.visible = aa > 0.02;
+    anchorDot.material.opacity = aa;
+    const isPtAFocus = activeAnchor === 'ptA' || ev.focusA > 0.2;
+    const aScaleBase = state.zoomMag >= 100 ? 0.24 : state.zoomMag >= 10 ? 0.44 : 1.0;
+    const aPulse = aScaleBase * (isPtAFocus ? 1.06 + 0.06 * Math.sin(sec * 4.2) : 1.0);
+    anchorDot.scale.setScalar(aPulse);
+    anchorDot.material.emissiveIntensity = isPtAFocus ? 0.56 + 0.18 * Math.sin(sec * 4.2) : 0.34;
 
-    // Smooth pivot bar morphing P₀ into P₁ around A
     if (ev.pivotT !== null && ev.pivotT < 0.98) {
       pivotBar.visible = true;
       pivotBar.rotation.z = ev.pivotT * Math.atan2(M_SY, M_SX);
       pivotRodMat.opacity = 1 - ev.pivotT * 0.25;
-      pivotRodMat.color.lerpColors(new THREE.Color(COLORS.p0), new THREE.Color(COLORS.p1), ev.pivotT);
+      pivotRodMat.color.lerpColors(_p0Col, _p1Col, ev.pivotT);
+      pivotRodMat.emissive.copy(pivotRodMat.color);
     } else pivotBar.visible = false;
 
-    // Draw curves up to live drawT!
-    const dFrac = clamp(ev.drawT / 1.5, 0, 1);
-    p0Tube.material.opacity = pieceAlpha(ev.showP0, 'p0'); setTubeFrac(p0Tube, ev.showP0 > 0 ? dFrac : 0);
-    p1Tube.material.opacity = pieceAlpha(ev.showP1, 'p1'); setTubeFrac(p1Tube, ev.showP1 > 0 ? dFrac : 0);
-    p2Tube.material.opacity = pieceAlpha(ev.showP2, 'p2'); setTubeFrac(p2Tube, ev.showP2 > 0 ? dFrac : 0);
-    p3Tube.material.opacity = pieceAlpha(ev.showP3, 'p3'); setTubeFrac(p3Tube, ev.showP3 > 0 ? dFrac : 0);
+    const dT = ev.drawT;
+    p0Tube.material.opacity = pieceAlpha(ev.showP0, 'p0'); setTubeRange(p0Tube, ev.showP0 > 0 ? dT : 0);
+    p1Tube.material.opacity = pieceAlpha(ev.showP1, 'p1'); setTubeRange(p1Tube, ev.showP1 > 0 ? dT : 0);
+    p2Tube.material.opacity = pieceAlpha(ev.showP2, 'p2'); setTubeRange(p2Tube, ev.showP2 > 0 ? dT : 0);
+    p3Tube.material.opacity = pieceAlpha(ev.showP3, 'p3'); setTubeRange(p3Tube, ev.showP3 > 0 ? dT : 0);
 
     trueDash.visible = ev.showTrue > 0.02;
+    const tLo = Math.min(0, dT) - 0.02;
+    const tHi = Math.max(0, dT) + 0.02;
     trueDash.children.forEach((c) => {
-      c.visible = c.userData.uMid <= dFrac + 0.02;
+      c.visible = c.userData.tMid >= tLo && c.userData.tMid <= tHi;
       c.material.opacity = pieceAlpha(ev.showTrue, 'true');
+      c.material.transparent = c.material.opacity < 0.985;
+      c.material.depthWrite = c.material.opacity >= 0.72;
     });
 
-    // Ghost trails (Scene 7 Blueprint n = 0..7)
     ghostTubes.forEach((g, n) => {
       const show = ev.showGhosts && n <= ev.ghostN;
       g.visible = show;
-      if (show) { g.material.opacity = n === ev.ghostN ? 0.85 : 0.24; setTubeFrac(g, 1); }
+      if (show) { g.material.opacity = n === ev.ghostN ? 0.88 : 0.24; setTubeRange(g, dT, true); }
     });
 
-    // 3D Ribbed term bands
-    updateRibbonBand(bandP1, () => 1, (t) => 1 + t, ev.drawT, pieceAlpha(ev.ribbonP1, 'p1'));
-    updateRibbonBand(bandP2, (t) => 1 + t, (t) => taylorE(t, 2, ev.c2), ev.drawT, pieceAlpha(ev.ribbonP2, 'p2'));
-    updateRibbonBand(bandP3, (t) => taylorE(t, 2, ev.c2), (t) => taylorE(t, 3, ev.c2, ev.c3), ev.drawT, pieceAlpha(ev.ribbonP3, 'p3'));
+    const ribP1Boost = activeAnchor === 'bandP1' ? 1.45 : 1.0;
+    const ribP2Boost = activeAnchor === 'bandP2' ? 1.45 : 1.0;
+    const ribP3Boost = activeAnchor === 'bandP3' ? 1.45 : 1.0;
+    updateRibbonBand(bandP1, () => 1, (t) => 1 + t, dT, clamp(pieceAlpha(ev.ribbonP1, 'p1') * ribP1Boost, 0, 1.3), Z_MATH - 0.02);
+    updateRibbonBand(bandP2, (t) => 1 + t, (t) => taylorE(t, 2, ev.c2), dT, clamp(pieceAlpha(ev.ribbonP2, 'p2') * ribP2Boost, 0, 1.3), Z_MATH - 0.01);
+    updateRibbonBand(bandP3, (t) => taylorE(t, 2, ev.c2), (t) => taylorE(t, 3, ev.c2, ev.c3), dT, clamp(pieceAlpha(ev.ribbonP3, 'p3') * ribP3Boost, 0, 1.3), Z_MATH);
 
-    // 3D Slope triangle
+    // Expanding emerald Accuracy Corridor directly on the t-axis floor
+    const corrDeg = ev.showGhosts ? ev.ghostN : (ev.gapDeg !== null ? ev.gapDeg : (ev.showP3 > 0.4 ? 3 : ev.showP2 > 0.4 ? 2 : ev.showP1 > 0.4 ? 1 : 0));
+    updateSafeCorridor({ visible: aa > 0.35 && (ev.tAxisGrow || 0) > 0.5 && (ev.showP0 > 0.2 || ev.showP1 > 0.2 || ev.showP2 > 0.2 || ev.showP3 > 0.2 || ev.showGhosts), deg: corrDeg, c2: ev.c2, c3: ev.c3, alpha: aa });
+
+    // Amber Error Band funnel (auto-shown strictly on Act 6 remainder beat b19, or when toggled)
+    const autoBounds = state.mode === 'lesson' && curSceneId === 'b19';
+    const remRes = updateLagrangeFunnel({
+      visible: aa > 0.35 && (state.showBounds || autoBounds) && state.zoomMag === 1,
+      deg: corrDeg,
+      drawT: dT,
+      alpha: aa,
+      zOff: Z_MATH - 0.05,
+    });
+    if (remRes.active && remRes.labelPos) {
+      const bStr = remRes.bound < 0.001 ? '<0.001' : remRes.bound.toFixed(3);
+      putLabel('rem-bnd', remRes.labelPos, specHtml(formatErrorBandSpec(effectiveStage, bStr)), 'is-card', '#c4642f', '', -44, -18, 0.94);
+    }
+
+    if (ev.showGhosts && ev.ghostN >= 7 && !wasN7Locked) {
+      wasN7Locked = true;
+      playErrorTone({ enabled: state.soundOn, error: 0, locked: true, force: true });
+    } else if (!ev.showGhosts || ev.ghostN < 7) {
+      wasN7Locked = false;
+    }
+
     slopeTri.visible = ev.showSlopeTri > 0.02;
-    if (slopeTri.visible) slopeTri.children.forEach((c) => c.material.opacity = ev.showSlopeTri * 0.92);
+    if (slopeTri.visible) {
+      const fillOp = activeAnchor === 'slopeTri' ? 0.26 + 0.04 * Math.sin(sec * 4.2) : 0.16;
+      slopeTri.children.forEach((c) => { c.material.opacity = ev.showSlopeTri * (c.userData.isFill ? fillOp : 0.94); });
+    }
 
-    // Endpoint tips locked strictly to live curve tips!
-    const tTip = ev.drawT;
-    tipTrue.visible = ev.showTrue > 0.05 && tTip > 0.04; tipTrue.position.copy(mathToWorld(tTip, Math.exp(tTip), 0.22));
-    tipP0.visible = ev.showP0 > 0.05 && tTip > 0.04; tipP0.position.copy(mathToWorld(tTip, 1, 0.22));
-    tipP1.visible = ev.showP1 > 0.05 && tTip > 0.04; tipP1.position.copy(mathToWorld(tTip, 1 + tTip, 0.24));
-    tipP2.visible = ev.showP2 > 0.05 && tTip > 0.04; tipP2.position.copy(mathToWorld(tTip, taylorE(tTip, 2, ev.c2), 0.28));
-    tipP3.visible = ev.showP3 > 0.05 && tTip > 0.04; tipP3.position.copy(mathToWorld(tTip, taylorE(tTip, 3, ev.c2, ev.c3), 0.30));
+    const tTip = dT;
+    const tipVis = Math.abs(tTip) > 0.04;
+    const breath = 1.24 + 0.10 * Math.sin(sec * 5.0);
+    const fDegTip = ev.gapDeg !== null ? ev.gapDeg : (ev.showP3 > 0.4 ? 3 : ev.showP2 > 0.4 ? 2 : ev.showP1 > 0.4 ? 1 : 0);
+    tipTrue.visible = ev.showTrue > 0.05 && tipVis; tipTrue.position.copy(mathToWorld(tTip, Math.exp(tTip), Z_MATH));
+    tipTrue.scale.setScalar((activeAnchor === 'rocket' ? breath : 1.0) * aScaleBase);
+    tipTrue.material.emissiveIntensity = activeAnchor === 'rocket' ? 0.80 : 0.38;
+    tipP0.visible = ev.showP0 > 0.05 && tipVis; tipP0.position.copy(mathToWorld(tTip, 1, Z_MATH));
+    tipP0.scale.setScalar((activeAnchor === 'forecast' && fDegTip === 0 ? breath : 1.0) * aScaleBase);
+    tipP1.visible = ev.showP1 > 0.05 && tipVis; tipP1.position.copy(mathToWorld(tTip, 1 + tTip, Z_MATH + 0.01));
+    tipP1.scale.setScalar((activeAnchor === 'forecast' && fDegTip === 1 ? breath : 1.0) * aScaleBase);
+    tipP2.visible = ev.showP2 > 0.05 && tipVis; tipP2.position.copy(mathToWorld(tTip, taylorE(tTip, 2, ev.c2), Z_MATH + 0.02));
+    tipP2.scale.setScalar((activeAnchor === 'forecast' && fDegTip === 2 ? breath : 1.0) * aScaleBase);
+    tipP3.visible = ev.showP3 > 0.05 && tipVis; tipP3.position.copy(mathToWorld(tTip, taylorE(tTip, 3, ev.c2, ev.c3), Z_MATH + 0.03));
+    tipP3.scale.setScalar((activeAnchor === 'forecast' && fDegTip === 3 ? breath : 1.0) * aScaleBase);
 
-    // Passing flash bead sweeping along locked curve
     if (ev.flashCurve) {
       flashBead.visible = true;
       const ft = ev.flashU * 1.5;
       const fv = ev.flashCurve === 'p1' ? 1 + ft : ev.flashCurve === 'p2' ? taylorE(ft, 2, ev.c2) : ev.flashCurve === 'p3' ? taylorE(ft, 3, ev.c2, ev.c3) : Math.exp(ft);
-      flashBead.position.copy(mathToWorld(ft, fv, 0.42));
+      flashBead.position.copy(mathToWorld(ft, fv, Z_MATH + 0.04));
       flashBead.material.opacity = Math.sin(ev.flashU * Math.PI);
     } else flashBead.visible = false;
 
-    // Bold physical 3D Gap-Gauge Caliper anchored right at drawT (supports negative t too!)
+    // Sculpted 3D curly brace ("}" on right, "{" on left) linking exact rocket & forecast points
     if (ev.gapDeg !== null && ev.showTrue > 0.35 && Math.abs(tTip) > 0.22) {
       const yT = Math.exp(tTip), yP = taylorE(tTip, ev.gapDeg, ev.c2, ev.c3);
-      const pTop = mathToWorld(tTip, yT, 0.34), pBot = mathToWorld(tTip, yP, 0.34);
-      const off = 0.85, span = Math.abs(pTop.y - pBot.y);
-      gapBar.scale.set(1, Math.max(0.05, span), 1);
-      gapBar.position.set(pTop.x + off, (pTop.y + pBot.y) * 0.5, pTop.z);
-      gapCapTop.position.set(pTop.x + off * 0.5, pTop.y, pTop.z);
-      gapCapBot.position.set(pBot.x + off * 0.5, pBot.y, pBot.z);
-      gapMat.opacity = pieceAlpha(0.96, 'err');
+      const hiY = Math.max(yT, yP), loY = Math.min(yT, yP);
+      const gapZ = Z_MATH + 0.01;
+      const pHi = mathToWorld(tTip, hiY, gapZ), pLo = mathToWorld(tTip, loY, gapZ);
+      const side = tTip < 0 ? -1 : 1;
+      const xBase = pHi.x + side * 0.42;
+      const gapHot = activeAnchor === 'gap';
+      const braceRad = (gapHot ? 0.082 : 0.062) * (state.zoomMag >= 10 ? 0.55 : 1.0);
+      const braceW = state.zoomMag >= 10 ? 0.48 : 1.05;
+      const bSig = `${xBase.toFixed(2)}|${pLo.y.toFixed(2)}|${pHi.y.toFixed(2)}|${pHi.z.toFixed(2)}|${side}|${braceRad.toFixed(3)}|${braceW.toFixed(2)}`;
+      const braceRes = computeCurlyBracePoints({ xBase, yLo: pLo.y, yHi: pHi.y, side, width: braceW, segPerCurve: 8 });
+      if (bSig !== lastBraceSig) {
+        lastBraceSig = bSig;
+        const pts3 = braceRes.pts.map((pt) => new THREE.Vector3(pt.x, pt.y, pHi.z));
+        const nextGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts3), 48, braceRad, 10, false);
+        gapBraceMesh.geometry.dispose();
+        gapBraceMesh.geometry = nextGeo;
+      }
+      gapBridgeTop.position.set(pHi.x, pHi.y, pHi.z + 0.01);
+      gapBridgeBot.position.set(pLo.x, pLo.y, pLo.z + 0.01);
+      _lastGapAnchor.set(braceRes.cusp.x, braceRes.cusp.y, pHi.z);
+      const ga = pieceAlpha(0.97, 'err');
+      gapMat.opacity = ga;
+      gapMat.emissiveIntensity = gapHot ? 0.68 + 0.16 * Math.sin(sec * 5.0) : 0.34;
+      bridgeMat.opacity = ga * 0.94;
       gapCaliper.visible = Math.abs(yT - yP) > 0.04;
       const gArr = guideGeo.attributes.position.array;
-      const g0 = mathToWorld(tTip, 0, 0.05);
-      gArr[0]=g0.x; gArr[1]=g0.y; gArr[2]=g0.z; gArr[3]=pTop.x; gArr[4]=pTop.y; gArr[5]=pTop.z;
+      const g0 = mathToWorld(tTip, 0, Z_MATH);
+      gArr[0]=g0.x; gArr[1]=g0.y; gArr[2]=g0.z; gArr[3]=pHi.x; gArr[4]=pHi.y; gArr[5]=pHi.z;
       guideGeo.attributes.position.needsUpdate = true; guideLine.computeLineDistances();
-      const mid = pTop.clone().lerp(pBot, 0.5).add(new THREE.Vector3(off + 0.3, 0, 0));
-      putLabel('gap', mid, renderTex(`\\textcolor{#8b3626}{\\Delta} = ${Math.abs(yT - yP).toFixed(3)}`), '', HEX.err, 'err', 58, 0, 0.98);
+      const mid = _tmpVec.set(braceRes.cusp.x + side * 0.25, braceRes.cusp.y, pHi.z);
+      putLabel('gap', mid, specHtml(formatGapSpec(effectiveStage, Math.abs(yT - yP))), '', HEX.err, 'err', side < 0 ? -62 : 62, 0, 0.98, activeAnchor === 'gap');
     } else gapCaliper.visible = false;
 
-    // Textbook KaTeX callout labels anchored strictly to live 3D coordinates (zero overlaps!)
+    // Living Instruments: Strobe photo beads + dual ruler hairlines (Acts 1 & 2)
+    const activeStrobes = updateStrobeGuides(ev.strobeAlpha || 0, ev.drawT || 0, sec);
+    if (curSceneId === 'b02b' && activeStrobes.length > 0) {
+      const sLast = activeStrobes[activeStrobes.length - 1];
+      putLabel('str-clk', sLast.pBot, `<span style="font-weight:600">${sLast.t.toFixed(2)} s ↓</span>`, 'is-tick', HEX.p0, 'p0', 0, -24, sLast.vis);
+      putLabel('str-hgt', sLast.pLeft, `<span style="font-weight:600">← ${sLast.h.toFixed(2)} m</span>`, 'is-tick', HEX.true, 'true', -54, 0, sLast.vis);
+    }
+
+    // Act 5 Physical "Why Curves Bend" Step Blocks (+1, +3, +5 → totals 1, 4, 9)
+    const stepLabels = updateStepBlocks(ev.stepBlocksAlpha || 0, ev.stepBlocksProgress || 0);
+    for (const sl of stepLabels) {
+      const col = [HEX.p0, HEX.p2, HEX.p3][sl.k];
+      putLabel(`sb-top-${sl.k}`, sl.topPos, `<span style="color:${col};font-weight:600">+${sl.delta}</span> · total ${sl.total}`, 'is-card', col, 'p2', 0, -24, sl.vis);
+      putLabel(`sb-sec-${sl.k}`, sl.botPos, `<span style="font-weight:600">${sl.k + 1} s</span>`, 'is-tick', HEX.p0, '', 0, 22, sl.vis);
+    }
+
     if (aa > 0.25) {
-      putLabel('ax-h', hAxisTop, renderTex(`h\\;\\text{(altitude)}`), 'is-axis', '', '', 0, -22, aa);
-      putLabel('ax-t', mathToWorld(Math.max(0.4, (ev.tAxisGrow || 0) * 1.68), 0, 0.1), renderTex(`t\\;\\text{(s)}`), 'is-axis', '', '', 26, 2, aa * (ev.tAxisGrow || 0));
-      putLabel('tk-0', mathToWorld(0, 0, 0.15), renderTex('0'), 'is-tick', '', '', 0, 18, aa * (ev.tAxisGrow || 0));
-      if ((ev.tAxisGrow || 0) > 0.72) putLabel('tk-15', mathToWorld(1.5, 0, 0.15), renderTex('1.5'), 'is-tick', '', '', 0, 18, aa);
-      putLabel('tk-h1', mathToWorld(0, 1, 0.15), renderTex('1.0'), 'is-tick', '', '', -28, 4, aa);
-      putLabel('pt-a', mathToWorld(0, 1, 0.35), (ev.showP0 > 0 || ev.showP1 > 0 || ev.showP2 > 0) ? renderTex(`\\textcolor{#7d5a1c}{A}(0,\\,1)`) : renderTex(`A(0,\\,1)\\;\\cdot\\;h'(0)=1`), 'is-card', HEX.p0, 'p0', (ev.showP0 > 0 || ev.showP1 > 0 || ev.showP2 > 0) ? -58 : 88, (ev.showP0 > 0 || ev.showP1 > 0 || ev.showP2 > 0) ? -28 : 26, aa);
+      const hAx = formatAxisSpec(effectiveStage, 'h');
+      const tAx = formatAxisSpec(effectiveStage, 't');
+      if (hAx) putLabel('ax-h', hAxisTop, specHtml(hAx), 'is-axis', '', '', 0, -22, aa);
+      if (tAx) putLabel('ax-t', mathToWorld(tAxisMax, 0, Z_MATH), specHtml(tAx), 'is-axis', '', '', 34, 2, aa * (ev.tAxisGrow || 0));
+      putLabel('tk-0', mathToWorld(0, 0, Z_MATH + 0.01), renderTex('0'), 'is-tick', '', '', 0, 18, aa * (ev.tAxisGrow || 0));
+      if ((ev.tAxisGrow || 0) > 0.55) putLabel('tk-m1', mathToWorld(-1.0, 0, Z_MATH + 0.01), renderTex('{-}1.0'), 'is-tick', '', '', 0, 18, aa * 0.92);
+      if ((ev.tAxisGrow || 0) > 0.42) putLabel('tk-05', mathToWorld(0.5, 0, Z_MATH + 0.01), renderTex('0.5'), 'is-tick', '', '', 0, 18, aa * 0.85);
+      if ((ev.tAxisGrow || 0) > 0.62) putLabel('tk-10', mathToWorld(1.0, 0, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', 0, 18, aa * 0.85);
+      if ((ev.tAxisGrow || 0) > 0.72) putLabel('tk-15', mathToWorld(1.5, 0, Z_MATH + 0.01), renderTex('1.5'), 'is-tick', '', '', 0, 18, aa);
+      putLabel('tk-h1', mathToWorld(0, 1, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', -38, 0, aa);
+      putLabel('tk-h2', mathToWorld(0, 2, Z_MATH + 0.01), renderTex('2.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
+      putLabel('tk-h3', mathToWorld(0, 3, Z_MATH + 0.01), renderTex('3.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
+      putLabel('tk-h4', mathToWorld(0, 4, Z_MATH + 0.01), renderTex('4.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
+      const showCompactA = ev.showP0 > 0 || ev.showP1 > 0 || ev.showP2 > 0 || curSceneId === 'b11a';
+      const aSpec = formatAnchorSpec(effectiveStage, { compact: showCompactA });
+      if (aSpec) {
+        putLabel('pt-a', mathToWorld(0, 1, Z_MATH + 0.01), specHtml(aSpec), 'is-card', HEX.p0, 'p0', curSceneId === 'b11a' ? -92 : aSpec.ox, curSceneId === 'b11a' ? -30 : aSpec.oy, aa, activeAnchor === 'ptA');
+      }
     }
     if (ev.showSlopeTri > 0.5 && ev.plate !== 'loupe') {
-      putLabel('st-dt', mathToWorld(0.5, 1, 0.3), renderTex(`\\Delta t = 1`), 'is-tick', '', '', 0, 18, ev.showSlopeTri);
-      putLabel('st-dh', mathToWorld(1.0, 1.5, 0.3), renderTex(`\\Delta h = 1`), 'is-tick', '', '', 34, 0, ev.showSlopeTri);
+      const sLbl = formatSlopeLabels(effectiveStage);
+      putLabel('st-dt', mathToWorld(0.5, 1, Z_MATH + 0.01), specHtml(sLbl.dt), 'is-tick', '', '', 0, 18, ev.showSlopeTri);
+      putLabel('st-dh', mathToWorld(1.0, 1.5, Z_MATH + 0.01), specHtml(sLbl.dh), 'is-tick', '', '', 38, 0, ev.showSlopeTri);
     }
     if (ev.showAllTips) {
-      if (ev.showP0 > 0.45 && tTip > 0.2) putLabel('tip-p0', tipP0.position, renderTex(`\\textcolor{#7d5a1c}{P_0} = 1.000`), '', HEX.p0, 'p0', 64, 2, ev.showP0);
-      if (ev.showP1 > 0.45 && Math.abs(tTip) > 0.2) putLabel('tip-p1', tipP1.position, renderTex(`\\textcolor{#573a78}{P_1} = ${(1 + tTip).toFixed(3)}`), '', HEX.p1, 'p1', tTip < 0 ? -64 : 64, 2, ev.showP1);
-      if (ev.showP2 > 0.45 && tTip > 0.2) putLabel('tip-p2', tipP2.position, renderTex(`\\textcolor{#265c48}{P_2} = ${taylorE(tTip, 2, ev.c2).toFixed(3)}`), '', HEX.p2, 'p2', 64, 2, ev.showP2);
-      if (ev.showP3 > 0.45 && tTip > 0.2) putLabel('tip-p3', tipP3.position, renderTex(`\\textcolor{#1a5663}{P_3} = ${taylorE(tTip, 3, ev.c2, ev.c3).toFixed(3)}`), '', HEX.p3, 'p3', -68, 8, ev.showP3);
+      if (ev.showP0 > 0.45 && tTip > 0.2) putLabel('tip-p0', tipP0.position, specHtml(formatAllTipSpec(effectiveStage, 0, 1, HEX.p0)), '', HEX.p0, 'p0', 64, 2, ev.showP0, activePiece === 'p0');
+      if (ev.showP1 > 0.45 && Math.abs(tTip) > 0.2) putLabel('tip-p1', tipP1.position, specHtml(formatAllTipSpec(effectiveStage, 1, 1 + tTip, HEX.p1)), '', HEX.p1, 'p1', tTip < 0 ? -64 : 64, 2, ev.showP1, activePiece === 'p1');
+      if (ev.showP2 > 0.45 && tTip > 0.2) putLabel('tip-p2', tipP2.position, specHtml(formatAllTipSpec(effectiveStage, 2, taylorE(tTip, 2, ev.c2), HEX.p2)), '', HEX.p2, 'p2', 64, 2, ev.showP2, activePiece === 'p2');
+      if (ev.showP3 > 0.45 && tTip > 0.2) putLabel('tip-p3', tipP3.position, specHtml(formatAllTipSpec(effectiveStage, 3, taylorE(tTip, 3, ev.c2, ev.c3), HEX.p3)), '', HEX.p3, 'p3', -68, 8, ev.showP3, activePiece === 'p3');
     }
     if (ev.showTrue > 0.45 && Math.abs(tTip) > 0.2) {
-      putLabel('tip-true', tipTrue.position, renderTex(`\\textcolor{#1e4b85}{e^{t}} = ${Math.exp(tTip).toFixed(3)}`), 'is-card', HEX.true, 'true', tTip < 0.7 ? -64 : 66, -18, ev.showTrue);
+      const ox = tTip < 0 ? -68 : (tTip < 0.78 ? -28 : 74);
+      const oy = tTip < 0 ? -18 : (tTip < 0.78 ? -52 : -18);
+      putLabel('tip-true', tipTrue.position, specHtml(formatRocketTipSpec(effectiveStage, Math.exp(tTip))), 'is-card', HEX.true, 'true', ox, oy, ev.showTrue, activeAnchor === 'rocket');
     }
+  } else {
+    updateStrobeGuides(0, 0, sec);
+    updateStepBlocks(0, 0);
   }
 
-  // Populate live 3D focal anchor table for the curved SVG leader tether!
+  const fDegNow = ev.gapDeg !== null ? ev.gapDeg : (ev.showP3 > 0.4 ? 3 : ev.showP2 > 0.4 ? 2 : ev.showP1 > 0.4 ? 1 : 0);
   runtime.anchorPts = {
-    ptA: mathToWorld(0, 1, 0.35),
-    rocket: rocket.position.clone(),
-    forecast: ghostRocket.visible ? ghostRocket.position.clone() : mathToWorld(ev.drawT || 0, 1, 0.3),
-    gap: mathToWorld(ev.drawT || 0, (Math.exp(ev.drawT || 0) + taylorE(ev.drawT || 0, ev.gapDeg ?? 1, ev.c2, ev.c3)) * 0.5, 0.34),
-    slopeTri: mathToWorld(0.5, 1.25, 0.3),
-    bandP1: mathToWorld(0.7, 1.35, 0.2),
-    bandP2: mathToWorld(0.95, taylorE(0.95, 2, ev.c2) - 0.15, 0.24),
-    bandP3: mathToWorld(1.15, taylorE(1.15, 3, ev.c2, ev.c3) - 0.12, 0.28),
+    ptA: mathToWorld(0, 1, Z_MATH + 0.01),
+    rocket: (!useAlt && inSkyMath) ? mathToWorld(ev.drawT || 0, Math.exp(ev.drawT || 0), Z_MATH + 0.01) : rocket.position.clone(),
+    forecast: (!useAlt && ghostRocket.visible) ? mathToWorld(ev.drawT || 0, taylorE(ev.drawT || 0, fDegNow, ev.c2, ev.c3), Z_MATH + 0.01 + clamp(fDegNow, 0, 3) * 0.01) : mathToWorld(ev.drawT || 0, 1, Z_MATH + 0.01),
+    gap: gapCaliper.visible ? _lastGapAnchor.clone() : mathToWorld(ev.drawT || 0, (Math.exp(ev.drawT || 0) + taylorE(ev.drawT || 0, ev.gapDeg ?? 1, ev.c2, ev.c3)) * 0.5, Z_MATH + 0.01),
+    slopeTri: mathToWorld(0.667, 1.333, Z_MATH + 0.01),
+    bandP1: mathToWorld(0.7, 1.35, Z_MATH),
+    bandP2: mathToWorld(0.95, taylorE(0.95, 2, ev.c2) - 0.15, Z_MATH),
+    bandP3: mathToWorld(1.15, taylorE(1.15, 3, ev.c2, ev.c3) - 0.12, Z_MATH),
     altCenter: altCenterDot.getWorldPosition(new THREE.Vector3()),
     altProbe: altProbeDot.getWorldPosition(new THREE.Vector3()),
-    altPole: new THREE.Vector3(10 + 8.2, 29 + 3.5, PAD_Z + 0.3),
+    altPole: new THREE.Vector3(10 + 8.2, 29 + 3.5, PAD_Z + Z_MATH),
   };
   runtime.lastEvSnap = ev;
   if (state.mode === 'lesson') {
     updateLiveReadoutOnly(getScene().s, ev);
   }
 
-  // Crisp HiDPI Warm-Paper Linked Proof Inset (Top-Right DOM, hides only if Math drawer opens!)
+  // Soft featherless optical glow ONLY behind discrete focal points (ZERO hard flat rings!)
+  const sKey = runtime.activeAnchorKey;
+  const sVisMap = {
+    ptA: ev.axesAlpha > 0.25,
+    rocket: rocket.visible,
+    forecast: ghostRocket.visible,
+    gap: gapCaliper.visible,
+    slopeTri: slopeTri.visible,
+    bandP1: bandP1.visible,
+    bandP2: bandP2.visible,
+    bandP3: bandP3.visible,
+    altCenter: useAlt && altCenterDot.visible,
+    altProbe: useAlt && altProbeDot.visible,
+    altPole: useAlt,
+  };
+  const useGlow = sKey === 'ptA' || sKey === 'rocket' || sKey === 'forecast' || sKey === 'gap' || sKey === 'altCenter' || sKey === 'altProbe';
+  const sPt = useGlow && sVisMap[sKey] ? runtime.anchorPts[sKey] : null;
+  if (sPt && (ev.axesAlpha > 0.25 || useAlt)) {
+    spotGlow.visible = true;
+    _spotTarget.copy(sPt);
+    _spotTarget.z -= 0.08;
+    if (!_wasSpotVisible || _lastSpotKey !== sKey || spotGlow.position.lengthSq() < 1) {
+      spotGlow.position.copy(_spotTarget);
+    } else {
+      spotGlow.position.lerp(_spotTarget, 1 - Math.exp(-14.0 * dt));
+    }
+    _lastSpotKey = sKey;
+    _wasSpotVisible = true;
+    const gScale = 2.0 + 0.28 * Math.sin(sec * 4.4);
+    spotGlow.scale.set(gScale, gScale, 1);
+    spotGlowMat.color.set(runtime.activeAnchorInk || HEX.p0);
+    spotGlowMat.opacity = 0.36 + 0.14 * Math.sin(sec * 4.4);
+  } else {
+    spotGlow.visible = false;
+    _wasSpotVisible = false;
+  }
+  const hasVisibleTarget = sKey === 'inset' || Boolean(sVisMap[sKey]);
+
   const mathDrawerOpen = document.getElementById('drawer-math').classList.contains('is-open');
-  if (ev.plate && ev.plateAlpha > 0.02 && !mathDrawerOpen) {
+  const plateOpen = Boolean(ev.plate && ev.plateAlpha > 0.02 && !mathDrawerOpen);
+  if (plateOpen) {
     const plateN = useAlt ? (ev.altN ?? state.expN) : (ev.showGhosts ? ev.ghostN : 3);
-    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT);
+    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT, effectiveStage);
     linkedInsetEl.classList.add('is-open');
   } else {
     linkedInsetEl.classList.remove('is-open');
   }
-  updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk);
 
-  if (state.camLerp) {
-    camera.position.lerp(state.camPos, 0.055);
-    controls.target.lerp(state.camLook, 0.06);
+  // Autonomous Follow Teacher multiplex cinema camera (dynamic tight 3/4 framing & micro-orbit!)
+  if (state.followTeacher) {
+    const goal = computeCameraGoal({
+      mode: state.mode,
+      sceneId: curSceneId,
+      u: curSceneU,
+      launchU: ev.launchU,
+      rocketPos: { x: rocket.position.x, y: rocket.position.y, z: rocket.position.z },
+      drawT: ev.drawT,
+      c2: ev.c2,
+      c3: ev.c3,
+      gapDeg: ev.gapDeg,
+      activeAnchor,
+      altA: ev.altA ?? state.cosA,
+      useAlt,
+      exTask: state.exTask,
+      taskIdx: state.taskIdx,
+      plateOpen,
+      sec,
+      padX: PAD_X,
+      padZ: PAD_Z,
+      cloudBaseY: CLOUD_BASE_Y,
+      mSx: M_SX,
+      mSy: M_SY,
+      zoomMag: state.zoomMag,
+    });
+    _camGoalPos.set(...goal.pos);
+    _camGoalLook.set(...goal.target);
+    if (state.snapCam) {
+      camera.position.copy(_camGoalPos);
+      controls.target.copy(_camGoalLook);
+      state.snapCam = false;
+    } else {
+      const kCam = 1 - Math.exp(-3.4 * dt);
+      camera.position.lerp(_camGoalPos, kCam);
+      controls.target.lerp(_camGoalLook, kCam * 1.15);
+    }
+    state.camPos.copy(_camGoalPos);
+    state.camLook.copy(_camGoalLook);
+    state.camLerp = false;
+  } else if (state.camLerp) {
+    const lerpK = 1 - Math.exp(-3.4 * dt);
+    camera.position.lerp(state.camPos, lerpK);
+    controls.target.lerp(state.camLook, lerpK * 1.08);
     if (camera.position.distanceTo(state.camPos) < 0.14) state.camLerp = false;
   }
   controls.update();
+
+  // Subtle decaying pad ignition rumble (applied strictly during render, never corrupts OrbitControls!)
+  const shakeAmp = useAlt ? 0 : computeIgnitionShake(ev.launchU, ev.ignited, camera.position.distanceTo(padGroup.position));
+  if (shakeAmp > 0.001) {
+    _camShakeOff.set(
+      (Math.sin(sec * 67.0) + Math.cos(sec * 43.0)) * 0.5 * shakeAmp,
+      (Math.cos(sec * 59.0) + Math.sin(sec * 71.0)) * 0.5 * shakeAmp,
+      0
+    );
+    camera.position.add(_camShakeOff);
+  } else {
+    _camShakeOff.set(0, 0, 0);
+  }
+
+  // Sync camera world matrix BEFORE projecting labels & snapping leader tether to card edges!
+  camera.updateMatrixWorld();
   endLabels();
-  renderer.render(scene, camera);
+  const hideTether = !hasVisibleTarget || (!useAlt && ev.axesAlpha <= 0.25 && sKey !== 'inset');
+  updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk, hideTether);
+  renderFrame();
+  if (shakeAmp > 0.001) camera.position.sub(_camShakeOff);
+  scheduleNext();
 }
 
-requestAnimationFrame(animate);
+scheduleNext();

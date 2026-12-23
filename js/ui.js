@@ -1,15 +1,33 @@
 import { CAMS, HEX, INK, STEP_TITLES, clamp, taylorE, taylorCos, taylorSin, taylorGeom } from './config.js';
 import { SCENES, TOTAL_DUR } from './curriculum.js';
 import { state, runtime, renderTex, setHoverPiece, bindCrossHover } from './state.js';
-import { camera, renderer, controls } from './world.js';
+import { camera, renderer, controls, handleResize } from './world.js';
 import { linkedInsetEl } from './inset.js';
+import { getLabelRect } from './labels.js';
+import { unlockAudio, playErrorTone } from './audio.js';
+import { speakNarration, stopNarration } from './narrator.js';
+import { resolveEffectiveStage } from './notation.js';
 
 function setCam(k) {
-  document.querySelectorAll('.cam-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === k)));
-  const c = CAMS[k] || CAMS.shore;
-  state.camPos.set(...c.pos); state.camLook.set(...c.target); state.camLerp = true;
+  if (k === 'follow') {
+    state.followTeacher = true;
+    state.camLerp = true;
+  } else {
+    state.followTeacher = false;
+    const c = CAMS[k] || CAMS.shore;
+    state.camPos.set(...c.pos); state.camLook.set(...c.target); state.camLerp = true;
+  }
+  document.querySelectorAll('.cam-btn').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.cam === k));
+  });
 }
-controls.addEventListener('start', () => { state.camLerp = false; });
+controls.addEventListener('start', () => {
+  state.camLerp = false;
+  if (state.followTeacher) {
+    state.followTeacher = false;
+    document.querySelectorAll('.cam-btn').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  }
+});
 
 function getScene() {
   for (let i = 0; i < SCENES.length; i++) {
@@ -30,7 +48,7 @@ const btnTrayDock = document.getElementById('tray-dock');
 const btnTrayHide = document.getElementById('tray-hide');
 const tetherPath = document.getElementById('tether-path');
 const tetherOrigin = document.getElementById('tether-origin');
-const tetherRing = document.getElementById('tether-ring');
+const tetherDot = document.getElementById('tether-dot');
 const tetherArrow = document.getElementById('tether-arrow');
 const topScene = document.getElementById('top-scene');
 const scrubFill = document.getElementById('scrub-fill');
@@ -42,6 +60,7 @@ function setPlaying(flag, byUser = false) {
   state.playing = flag;
   if (!flag && byUser) state.pausedByUser = true;
   if (flag) state.pausedByUser = false;
+  else stopNarration();
   btnPlay.textContent = state.playing ? '❚❚' : '▶';
 }
 function clearOverrides() {
@@ -102,54 +121,66 @@ function buildLiveReadout(s, ev) {
   const tok = (text, color, piece = '', emph = false) =>
     `<span class="tr-tok${emph ? ' is-emph' : ''}"${piece ? ` data-piece="${piece}"` : ''} style="color:${color}">${text}</span>`;
   const sep = (ch = ' · ') => `<span style="color:#85929d">${ch}</span>`;
+  const stage = resolveEffectiveStage(s.notationStage ?? 0, state.labelLens);
   const t = ev.drawT ?? 0;
   if (s.step === 1) {
-    if (s.id === 'b01') {
-      const tt = Math.max(0, t);
-      return `${tok(`t = ${tt.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok(`launch 90° vertical → pitchover`, INK.true, 'true', true)}`;
+    if (s.id === 'b01') return '';
+    if (s.id === 'b02b') {
+      return `${tok(`clock ${t.toFixed(2)} s →`, INK.p0, 'p0', true)}${sep(' · ')}${tok(`height ${Math.exp(t).toFixed(2)} m ↑`, INK.true, 'true', true)}`;
     }
-    return `${tok('t = 0 s', INK.p0, 'p0', true)}${sep(' → ')}${tok('height f(0) = 1.00', INK.true, 'true', true)}${sep()}${tok('f′(0) = 1.00', INK.p2, 'p2')}`;
-  }
-  if (s.id === 'b03') {
-    const yT = Math.exp(t), gap = Math.abs(yT - 1);
-    return `${tok(`t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`eᵗ = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok('P₀ = 1.00', INK.p0, 'p0')}${sep(' → ')}${tok(`gap ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
+    return `${tok('clock 0 s →', INK.p0, 'p0', true)}${sep(' · ')}${tok('height 1.00 m ↑', INK.true, 'true', true)}`;
   }
   if (s.step === 2) {
-    const yT = Math.exp(t), yP = 1 + t, gap = Math.abs(yT - yP);
-    return `${tok(`t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`eᵗ = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok(`P₁ = ${yP.toFixed(2)}`, INK.p1, 'p1')}${sep(' → ')}${tok(`gap ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
+    return `${tok(`clock ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok('curve looks nearly straight', INK.p2, 'p2', true)}`;
   }
-  if (s.step === 3 || s.step === 4) {
-    const c2 = ev.c2 ?? 0.5, ok = Math.abs(c2 - 0.5) < 0.035;
-    return `${tok(`c₂ = ${c2.toFixed(2)}`, INK.p2, 'p2', true)}${sep(' → ')}${tok(`P″(0) = ${(2 * c2).toFixed(2)}`, ok ? INK.p2 : INK.err, 'p2', true)}${sep()}${tok('target f″(0) = 1.00', INK.true, 'true')}`;
+  if (s.step === 3) {
+    if (s.id === 'b05') {
+      return `${tok(`clock ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok('flat guess = 1.00 m', INK.p0, 'p0', true)}`;
+    }
+    const yT = Math.exp(t), gap = Math.abs(yT - 1);
+    const p0Lbl = stage <= 1 ? 'flat guess = 1.00 m' : 'P₀ = 1.00';
+    return `${tok(stage <= 1 ? `clock ${t.toFixed(2)} s` : `t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`real = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok(p0Lbl, INK.p0, 'p0')}${sep(' → ')}${tok(`miss ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
+  }
+  if (s.step === 4) {
+    const yT = Math.exp(t), yP = 1 + t, gap = Math.abs(yT - yP);
+    const p1Lbl = stage <= 1 ? `straight = ${yP.toFixed(2)}` : `P₁ = ${yP.toFixed(2)}`;
+    return `${tok(stage <= 1 ? `clock ${t.toFixed(2)} s` : `t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`real = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok(p1Lbl, INK.p1, 'p1')}${sep(' → ')}${tok(`miss ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
   }
   if (s.step === 5) {
-    const c3 = ev.c3 ?? (1 / 6), ok = Math.abs(c3 - 1 / 6) < 0.025;
-    return `${tok(`c₃ = ${c3.toFixed(3)}`, INK.p3, 'p3', true)}${sep(' → ')}${tok(`P‴(0) = ${(6 * c3).toFixed(2)}`, ok ? INK.p3 : INK.err, 'p3', true)}${sep()}${tok('target f‴(0) = 1.00', INK.true, 'true')}`;
+    if (s.id === 'b11a') {
+      return `${tok('+1', INK.p0, 'p0', true)}${sep(' , ')}${tok('+3', INK.p2, 'p2', true)}${sep(' , ')}${tok('+5', INK.p3, 'p3', true)}${sep(' → totals ')}${tok('1, 4, 9', INK.true, 'true', true)}`;
+    }
+    const c2 = ev.c2 ?? 0.5, ok = Math.abs(c2 - 0.5) < 0.035;
+    return `${tok(stage <= 1 ? `bend dial = ${c2.toFixed(2)}` : `c₂ = ${c2.toFixed(2)}`, INK.p2, 'p2', true)}${sep(' → ')}${tok(`speed tilt = ${(2 * c2).toFixed(2)}`, ok ? INK.p2 : INK.err, 'p2', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
   }
   if (s.step === 6) {
-    return `${tok('P₀ 1.00', INK.p0, 'p0')}${sep('  ')}${tok('P₁ 2.50', INK.p1, 'p1')}${sep('  ')}${tok('P₂ 3.63', INK.p2, 'p2')}${sep('  ')}${tok('P₃ 4.19', INK.p3, 'p3')}${sep('  ')}${tok('e¹·⁵ 4.48', INK.true, 'true', true)}`;
-  }
-  if (s.step === 7) {
-    const n = ev.ghostN ?? state.lessonDegN, yP = taylorE(1.5, n), yT = Math.exp(1.5), err = Math.abs(yT - yP);
-    return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`T_${n}(1.5) = ${yP.toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`err ${err < 0.001 ? '<0.001' : err.toFixed(3)}`, err < 0.01 ? INK.p2 : INK.err, 'err', true)}`;
+    if (s.id === 'b18') {
+      return `${tok('P₀ 1.00', INK.p0, 'p0')}${sep('  ')}${tok('P₁ 2.50', INK.p1, 'p1')}${sep('  ')}${tok('P₂ 3.63', INK.p2, 'p2')}${sep('  ')}${tok('P₃ 4.19', INK.p3, 'p3')}${sep('  ')}${tok('real 4.48', INK.true, 'true', true)}`;
+    }
+    if (s.id === 'b19') {
+      const n = ev.ghostN ?? state.lessonDegN, yP = taylorE(1.5, n), yT = Math.exp(1.5), err = Math.abs(yT - yP);
+      return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`guess = ${yP.toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`miss ${err < 0.001 ? '<0.001' : err.toFixed(3)}`, err < 0.01 ? INK.p2 : INK.err, 'err', true)}`;
+    }
+    const c3 = ev.c3 ?? (1 / 6), ok = Math.abs(c3 - 1 / 6) < 0.025;
+    return `${tok(`c₃ = ${c3.toFixed(3)}`, INK.p3, 'p3', true)}${sep(' → ')}${tok(`6 × c₃ = ${(6 * c3).toFixed(2)}`, ok ? INK.p3 : INK.err, 'p3', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
   }
   if (s.altMode === 'cosSym') {
     const n = ev.altN ?? 4, e2 = Math.abs(Math.cos(2) - taylorCos(2, n, 0));
-    return `${tok('cos(x)', INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`T_${n}(2) = ${taylorCos(2, n, 0).toFixed(3)}`, INK.p2, 'p2')}${sep(' → ')}${tok(`err ${e2.toFixed(3)}`, e2 < 0.05 ? INK.p2 : INK.err, 'err', true)}`;
+    return `${tok('cos(x)', INK.true, 'true', true)}${sep()}${tok(`terms n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`guess(2) = ${taylorCos(2, n, 0).toFixed(3)}`, INK.p2, 'p2')}${sep(' → ')}${tok(`miss ${e2.toFixed(3)}`, e2 < 0.05 ? INK.p2 : INK.err, 'err', true)}`;
   }
   if (s.altMode === 'cosShift') {
     const a = ev.altA ?? 0, curv = -Math.cos(a);
-    return `${tok(`a = ${a.toFixed(2)}`, INK.p0, 'p0', true)}${sep()}${tok(`f″(a) = ${curv.toFixed(2)}`, Math.abs(curv) < 0.14 ? INK.err : INK.p2, 'p2', true)}${sep()}${tok('replace x → (x−a)', INK.true, 'true')}`;
+    return `${tok(`start a = ${a.toFixed(2)}`, INK.p0, 'p0', true)}${sep()}${tok(`bend = ${curv.toFixed(2)}`, Math.abs(curv) < 0.14 ? INK.err : INK.p2, 'p2', true)}${sep()}${tok('use (x − a)', INK.true, 'true')}`;
   }
   if (s.altMode === 'geomWall') {
     const n = ev.altN ?? state.lessonGeomN;
-    return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`x=0.5 err ${Math.abs(2 - taylorGeom(0.5, n)).toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`x=1.2 → ${taylorGeom(1.2, n).toFixed(1)}`, INK.err, 'err', true)}`;
+    return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`at 0.5 miss ${Math.abs(2 - taylorGeom(0.5, n)).toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`at 1.2 → ${taylorGeom(1.2, n).toFixed(1)}`, INK.err, 'err', true)}`;
   }
   const c = state.expCurve, n = state.expN;
   const xP = c === 'geom' ? 0.5 : 1.5;
   const act = c === 'exp' ? Math.exp(xP) : c === 'cos' ? Math.cos(xP) : c === 'sin' ? Math.sin(xP) : 1 / (1 - xP);
   const pr = c === 'exp' ? taylorE(xP, n) : c === 'cos' ? taylorCos(xP, n, 0) : c === 'sin' ? taylorSin(xP, n) : taylorGeom(xP, n);
-  return `${tok(c === 'geom' ? '1/(1−x)' : c === 'exp' ? 'eˣ' : `${c}(x)`, INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`err(${xP}) ${Math.abs(act - pr).toFixed(4)}`, Math.abs(act - pr) < 0.02 ? INK.p2 : INK.err, 'err', true)}`;
+  return `${tok(c === 'geom' ? '1/(1−x)' : c === 'exp' ? 'eˣ' : `${c}(x)`, INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`miss(${xP}) ${Math.abs(act - pr).toFixed(4)}`, Math.abs(act - pr) < 0.02 ? INK.p2 : INK.err, 'err', true)}`;
 }
 
 function updateLiveReadoutOnly(s, ev) {
@@ -164,26 +195,45 @@ function updateLiveReadoutOnly(s, ev) {
   }
 }
 
-function updateTether(anchorKey, inkCol) {
+const ANCHOR_LABEL_IDS = {
+  ptA: 'pt-a',
+  rocket: 'tip-true',
+  forecast: 'fc-tag',
+  gap: 'gap',
+  altCenter: 'alt-a',
+  altPole: 'pole-w',
+};
+
+function updateTether(anchorKey, inkCol, hideAllFlag = false) {
   const hideAll = () => {
     tetherPath.style.opacity = '0';
     tetherOrigin.style.opacity = '0';
-    tetherRing.style.opacity = '0';
+    tetherDot.style.opacity = '0';
     tetherArrow.style.opacity = '0';
   };
-  if (state.trayHidden || window.innerWidth < 720) { hideAll(); return; }
+  if (hideAllFlag || state.trayHidden || window.innerWidth < 720) { hideAll(); return; }
   const tr = heroCard.getBoundingClientRect();
-  let tx = null, ty = null, isInset = false;
+  let tx = null, ty = null, toCard = false;
   if (anchorKey === 'inset' && linkedInsetEl.classList.contains('is-open')) {
     const ir = linkedInsetEl.getBoundingClientRect();
-    tx = ir.left - 2; ty = ir.top + ir.height * 0.42; isInset = true;
+    tx = ir.left - 3; ty = ir.top + ir.height * 0.42; toCard = true;
   } else {
-    const wp = runtime.anchorPts[anchorKey] || runtime.anchorPts.ptA;
-    if (wp) {
-      const v = wp.clone().project(camera);
-      if (v.z >= -1 && v.z <= 1) {
-        tx = (v.x * 0.5 + 0.5) * window.innerWidth;
-        ty = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const lblId = ANCHOR_LABEL_IDS[anchorKey];
+    const lr = lblId ? getLabelRect(lblId) : null;
+    if (lr) {
+      // Snap cleanly to the nearest pill edge (zero line slashing through rockets!)
+      if (lr.left > tr.right + 16) { tx = lr.left - 3; ty = lr.cy; }
+      else if (lr.right < tr.left - 16) { tx = lr.right + 3; ty = lr.cy; }
+      else { tx = lr.cx; ty = lr.cy > tr.bottom ? lr.top - 3 : lr.bottom + 3; }
+      toCard = true;
+    } else {
+      const wp = runtime.anchorPts[anchorKey] || runtime.anchorPts.ptA;
+      if (wp) {
+        const v = wp.clone().project(camera);
+        if (v.z >= -1 && v.z <= 1) {
+          tx = (v.x * 0.5 + 0.5) * window.innerWidth;
+          ty = (-v.y * 0.5 + 0.5) * window.innerHeight;
+        }
       }
     }
   }
@@ -199,33 +249,43 @@ function updateTether(anchorKey, inkCol) {
 
   const dx = tx - sx, dy = ty - sy;
   const dist = Math.hypot(dx, dy);
-  if (dist < 22) { hideAll(); return; }
-  // Pull endpoint slightly back from target center so arrow hugs ring cleanly
-  const back = isInset ? 2 : 16;
+  if (dist < 28) { hideAll(); return; }
+  const back = toCard ? 2 : 7;
   const ex = tx - (dx / dist) * back;
   const ey = ty - (dy / dist) * back;
   const cx = (sx + ex) * 0.5;
-  const bow = isInset ? -clamp(Math.abs(dx) * 0.12, 16, 46) : (ey > sy ? clamp(Math.abs(dx) * 0.16, 20, 56) : -clamp(Math.abs(dx) * 0.12, 16, 46));
+  // Clear numeric height tick (tk-h1) cleanly instead of slicing across numbers!
+  let clearLift = 0;
+  if (toCard && anchorKey === 'ptA') {
+    const tk = getLabelRect('tk-h1');
+    if (tk) {
+      const midY = (sy + ey) * 0.5;
+      if (tk.left < Math.max(sx, ex) && tk.right > Math.min(sx, ex) && Math.abs(tk.cy - midY) < 42) {
+        clearLift = -58;
+      }
+    }
+  }
+  const bow = clearLift || (toCard ? -clamp(Math.abs(dx) * 0.08, 12, 34) : (ey > sy ? clamp(Math.abs(dx) * 0.12, 14, 42) : -clamp(Math.abs(dx) * 0.10, 12, 34)));
   const cy = (sy + ey) * 0.5 + bow;
 
   tetherPath.setAttribute('d', `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
   tetherPath.style.stroke = inkCol;
-  tetherPath.style.opacity = '0.84';
+  tetherPath.style.opacity = toCard ? '0.62' : '0.52';
   tetherOrigin.setAttribute('cx', sx.toFixed(1));
   tetherOrigin.setAttribute('cy', sy.toFixed(1));
   tetherOrigin.style.fill = inkCol;
-  tetherOrigin.style.opacity = '0.9';
+  tetherOrigin.style.opacity = '0.78';
   const ang = Math.atan2(ey - cy, ex - cx) * (180 / Math.PI);
   tetherArrow.setAttribute('transform', `translate(${ex.toFixed(1)}, ${ey.toFixed(1)}) rotate(${ang.toFixed(1)})`);
   tetherArrow.style.fill = inkCol;
-  tetherArrow.style.opacity = '0.92';
-  if (isInset) {
-    tetherRing.style.opacity = '0';
+  tetherArrow.style.opacity = toCard ? '0.78' : '0';
+  if (toCard) {
+    tetherDot.style.opacity = '0';
   } else {
-    tetherRing.setAttribute('cx', tx.toFixed(1));
-    tetherRing.setAttribute('cy', ty.toFixed(1));
-    tetherRing.style.stroke = inkCol;
-    tetherRing.style.opacity = '0.78';
+    tetherDot.setAttribute('cx', tx.toFixed(1));
+    tetherDot.setAttribute('cy', ty.toFixed(1));
+    tetherDot.style.fill = inkCol;
+    tetherDot.style.opacity = '0.88';
   }
 }
 
@@ -241,8 +301,8 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     const uNow = clamp((state.elapsed - s.start) / s.dur, 0, 1);
     const settling = uNow > s.raw / s.dur;
     heroCard.style.setProperty('--card-accent', s.accent || INK.p0);
-    trayStepEl.textContent = `${s.step} / 10`;
-    trayTitleEl.textContent = s.step === 2 && s.id === 'b03' ? 'Blind Hold · P₀ = 1' : (STEP_TITLES[s.step - 1] || s.label);
+    trayStepEl.textContent = `Act ${s.step} / 8`;
+    trayTitleEl.textContent = STEP_TITLES[s.step - 1] || s.label;
     trayProgFill.style.width = `${(uNow * 100).toFixed(1)}%`;
     trayProgFill.classList.toggle('is-settle', settling);
     if (!state.hoverAnchor) {
@@ -258,15 +318,14 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     let extraHtml = '';
     if (s.inlineSlider) {
       const cfg = s.inlineSlider;
-      const cur = cfg.key === 'c2' ? state.lessonC2 : state.lessonDegN;
+      const cur = cfg.key === 'c2'
+        ? (state.overrideC2 ?? runtime.lastEvSnap?.c2 ?? state.lessonC2)
+        : (state.overrideDegN ?? runtime.lastEvSnap?.ghostN ?? state.lessonDegN);
       const hit = Math.abs(cur - cfg.target) <= cfg.tol;
       extraHtml += `<div class="chk-box">
-        <div>${s.checkpoint}</div>
-        <div class="hero-slider-row"><span>${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}</span><span>${hit ? '✓ Locked!' : cfg.key === 'c2' ? `2c₂ = ${(2 * cur).toFixed(2)}` : `err = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`}</span></div>
+        <div class="hero-slider-row"><span>${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}</span><span>${hit ? 'Locked right on' : cfg.key === 'c2' ? `tilt = ${(2 * cur).toFixed(2)}` : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`}</span></div>
         <input class="hero-slider" id="ls-sl" type="range" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" value="${cur}">
       </div>`;
-    } else if (s.checkpoint) {
-      extraHtml += `<div class="chk-box"><div>${s.checkpoint}</div></div>`;
     }
     if (s.presets) {
       const k = s.presets.key;
@@ -275,14 +334,13 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
         s.presets.items.map(([lbl, val]) => `<button class="preset-chip" data-pk="${k}" data-pv="${val}" aria-pressed="${curVal !== null && Math.abs(curVal - val) < 0.01}">${lbl}</button>`).join('')
       }</div>`;
     }
-    if (s.step === 1 || s.step === 2 || s.step === 6) {
+    if (s.step === 1 || s.step === 3 || s.step === 6) {
       if (state.trayMode === 'auto' && !state.trayHidden) {
         const scriptOpen = document.getElementById('drawer-script').classList.contains('is-open');
         if (!scriptOpen) { heroCard.style.left = ''; heroCard.style.top = ''; }
       }
     }
-    if (s.step === 3 && state.trayMode === 'auto' && !state.trayHidden && !document.getElementById('drawer-script').classList.contains('is-open') && window.innerWidth >= 1180) {
-      // Shift slightly lower when the curve approaches top-left so the tether arcs effortlessly
+    if (s.step === 5 && state.trayMode === 'auto' && !state.trayHidden && !document.getElementById('drawer-script').classList.contains('is-open') && window.innerWidth >= 1180) {
       heroCard.style.top = '88px';
     }
     if (s.inlineExplorer) {
@@ -301,12 +359,27 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     const wiBox = (state.activeWhatIf !== null && s.whatIf?.[state.activeWhatIf])
       ? `<div class="why-box"><b>Counterfactual: ${s.whatIf[state.activeWhatIf].label}</b>${s.whatIf[state.activeWhatIf].outcome}</div>` : '';
 
+    const LAB_HINTS = {
+      b03: 'Try Zoom ×10 or ×100 bottom-right anytime to see the path flatten right beside Start.',
+      b09: 'Tip: Drag directly on the horizontal time line to slide forward or backward.',
+      b19: 'Toggle Error Band bottom-right anytime to see how tight our guess gets.',
+      b20: 'Watch the brass pendulum beside the wave — its gentle swing traces cos(x).',
+      b26: 'Turn on Sound or Voice bottom-right anytime while you explore.',
+    };
+    const hintText = LAB_HINTS[s.id] || '';
+    if (state.narrateOn && state.playing && activePh?.text) {
+      speakNarration({ enabled: true, text: activePh.text, key: `${s.id}-${phraseIdx}` });
+    }
+    const readoutHtml = buildLiveReadout(s, runtime.lastEvSnap);
+    const activeEq = state.labelLens === 'words' && s.eqWords !== undefined ? s.eqWords : s.eq;
+
     heroInner.innerHTML = `
       <div class="tray-prose">${proseHtml}${settling ? '<span class="settle-dot" title="Pause & absorb"></span>' : ''}</div>
-      <div class="hero-eq">${renderTex(s.eq, s.sub)}</div>
-      <div class="tray-readout" id="tray-readout-live">${buildLiveReadout(s, runtime.lastEvSnap)}</div>
+      ${activeEq ? `<div class="hero-eq">${renderTex(activeEq, s.sub)}</div>` : ''}
+      ${readoutHtml ? `<div class="tray-readout" id="tray-readout-live">${readoutHtml}</div>` : ''}
       ${extraHtml}
-      ${state.pausedByUser ? '<div class="pause-note">Paused while exploring — press Play to resume Watch.</div>' : ''}
+      ${hintText ? `<div class="lab-hint">${hintText}</div>` : ''}
+      ${state.pausedByUser ? '<div class="pause-note">Paused while exploring — press Play to continue watching.</div>' : ''}
       <div class="hero-why-row">
         <button class="why-toggle" id="btn-why">${state.whyOpen ? 'Hide why' : 'Why?'}</button>
         ${wiBtns}
@@ -336,7 +409,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     heroInner.querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.pk, v = Number(b.dataset.pv);
       setPlaying(false, true);
-      if (k === 'lessonT') state.overrideT = v;
+      if (k === 'lessonT') { state.overrideT = v; state.snapCam = true; }
       else if (k === 'lessonC2') { state.overrideC2 = v; state.lessonC2 = v; }
       else if (k === 'lessonC3') state.overrideC3 = v;
       else if (k === 'lessonDegN') { state.overrideDegN = v; state.lessonDegN = v; }
@@ -412,18 +485,18 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       heroInner.querySelectorAll('[data-seta]').forEach((b) => b.addEventListener('click', () => { state.cosA = Number(b.dataset.seta); renderHeroCard(); }));
     } else {
       const n = state.geomN, inVal = taylorGeom(0.5, n), outVal = taylorGeom(1.2, n);
-      heroInner.innerHTML = `${stepBar}<h2>Convergence Wall · 1/(1−x)</h2>
-        <div class="hero-eq">${renderTex(`\\frac{1}{1-x} = \\sum_{k=0}^{n} x^k \\quad (|x|<1)`)}</div>
+      heroInner.innerHTML = `${stepBar}<h2>Real-Line Cliff · 1/(1−x)</h2>
+        <div class="hero-eq">${renderTex(`\\frac{1}{1-x} = \\sum_{k=0}^{n} x^k \\quad (-1<x<1)`)}</div>
         <div class="hero-controls">
-          <div class="hero-slider-row"><span>degree n = ${n}</span><span>safe |x| &lt; 1</span></div>
+          <div class="hero-slider-row"><span>terms n = ${n}</span><span>safe (−1, 1)</span></div>
           <input class="hero-slider" id="sl-gn" type="range" min="0" max="7" step="1" value="${n}">
-          <div class="hero-feedback ${n >= 4 ? 'warn' : ''}">Inside (x = 0.5): <b>${inVal.toFixed(3)}</b> → 2.000.<br>Outside (x = 1.2): <b>${outVal.toFixed(2)}</b> — exploding! The pole at x = +1 sets radius R = 1, cutting off x = −1 too.</div>
+          <div class="hero-feedback ${n >= 4 ? 'warn' : ''}">Inside (x = 0.5): <b>${inVal.toFixed(3)}</b> → 2.000.<br>Outside (x = 1.2): <b>${outVal.toFixed(2)}</b> — exploding! At x = 1, 1/0 makes a cliff, stopping our safe window at −1 and +1.</div>
         </div>`;
       heroInner.querySelector('#sl-gn')?.addEventListener('input', (e) => { state.geomN = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-gn')?.focus(); });
     }
     heroInner.querySelectorAll('[data-ext]').forEach((b) => b.addEventListener('click', () => {
       state.exTask = Number(b.dataset.ext); state.exReveal = false;
-      setCam(state.exTask === 0 ? 'fan' : 'shore');
+      if (!state.followTeacher) setCam(state.exTask === 0 ? 'fan' : 'shore');
       renderHeroCard();
     }));
     return;
@@ -514,11 +587,11 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
   }
   heroInner.querySelectorAll('[data-tk]').forEach((b) => b.addEventListener('click', () => {
     state.taskIdx = Number(b.dataset.tk); state.exMsg = ''; state.exOk = false;
-    setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
+    if (!state.followTeacher) setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
   }));
   heroInner.querySelector('#btn-nxt')?.addEventListener('click', () => {
     state.taskIdx = Math.min(3, state.taskIdx + 1); state.exMsg = ''; state.exOk = false;
-    setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
+    if (!state.followTeacher) setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
   });
 }
 
@@ -533,6 +606,7 @@ function renderDrawers() {
   document.querySelectorAll('[data-jmp]').forEach((b) => b.addEventListener('click', () => {
     state.mode = 'lesson'; syncModeTabs();
     state.elapsed = SCENES[Number(b.dataset.jmp)].start + 0.02; state.lastIdx = -1; state.lastPhrase = -1;
+    state.snapCam = true;
     renderDrawers();
   }));
   document.getElementById('math-drawer-body').innerHTML = [
@@ -548,17 +622,69 @@ function renderDrawers() {
   bindCrossHover(document.getElementById('drawer-math'));
 }
 
+function syncLensButtons() {
+  document.querySelectorAll('.lens-btn').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.lens === state.labelLens));
+  });
+}
+syncLensButtons();
+document.querySelectorAll('.lens-btn').forEach((b) => b.addEventListener('click', () => {
+  state.labelLens = b.dataset.lens;
+  try { window.localStorage?.setItem('taylor-label-lens', state.labelLens); } catch (_) {}
+  syncLensButtons();
+  runtime.lastReadoutHtml = '';
+  renderHeroCard(getScene().s, Math.max(0, state.lastPhrase));
+}));
+
 function syncModeTabs() {
   document.querySelectorAll('.mode-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
 }
 document.querySelectorAll('.mode-tab').forEach((b) => b.addEventListener('click', () => {
   state.mode = b.dataset.mode; syncModeTabs(); state.exMsg = ''; state.exOk = false;
-  if (state.mode === 'example') setCam(state.exTask === 0 ? 'fan' : 'shore');
-  else if (state.mode === 'exercise') setCam(state.taskIdx < 2 ? 'plates' : 'shore');
-  else state.lastIdx = -1;
+  if (!state.followTeacher) {
+    if (state.mode === 'example') setCam(state.exTask === 0 ? 'fan' : 'shore');
+    else if (state.mode === 'exercise') setCam(state.taskIdx < 2 ? 'plates' : 'shore');
+    else state.lastIdx = -1;
+  } else if (state.mode === 'lesson') {
+    state.lastIdx = -1;
+  }
   renderHeroCard();
 }));
 document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+function syncZoomBtn() {
+  const zb = document.getElementById('btn-zoom');
+  if (!zb) return;
+  zb.textContent = `Zoom ×${state.zoomMag}`;
+  zb.setAttribute('aria-pressed', String(state.zoomMag > 1));
+}
+document.getElementById('btn-zoom')?.addEventListener('click', () => {
+  state.zoomMag = state.zoomMag === 1 ? 10 : state.zoomMag === 10 ? 100 : 1;
+  syncZoomBtn();
+  setCam('follow');
+});
+document.getElementById('btn-bounds')?.addEventListener('click', (e) => {
+  state.showBounds = !state.showBounds;
+  e.currentTarget.setAttribute('aria-pressed', String(state.showBounds));
+});
+document.getElementById('btn-sound')?.addEventListener('click', (e) => {
+  state.soundOn = !state.soundOn;
+  e.currentTarget.setAttribute('aria-pressed', String(state.soundOn));
+  if (state.soundOn) {
+    unlockAudio();
+    playErrorTone({ enabled: true, error: 0, locked: true, force: true });
+  }
+});
+document.getElementById('btn-narrate')?.addEventListener('click', (e) => {
+  state.narrateOn = !state.narrateOn;
+  e.currentTarget.setAttribute('aria-pressed', String(state.narrateOn));
+  if (!state.narrateOn) {
+    stopNarration();
+  } else {
+    const { s } = getScene();
+    const ph = s?.phrases?.[Math.max(0, state.lastPhrase)] || s?.phrases?.[0];
+    if (ph?.text) speakNarration({ enabled: true, text: ph.text, key: `start-${s.id}` });
+  }
+});
 document.getElementById('btn-script').addEventListener('click', (e) => {
   const isOpen = document.getElementById('drawer-script').classList.toggle('is-open');
   e.currentTarget.setAttribute('aria-pressed', String(isOpen));
@@ -569,15 +695,17 @@ document.getElementById('btn-math').addEventListener('click', (e) => {
   e.currentTarget.setAttribute('aria-pressed', String(isOpen));
 });
 btnPlay.addEventListener('click', () => { setPlaying(!state.playing, false); renderHeroCard(); });
-document.getElementById('btn-prev').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.max(0, getScene().idx - 1)].start + 0.02; state.lastIdx = -1; });
-document.getElementById('btn-next').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.min(SCENES.length - 1, getScene().idx + 1)].start + 0.02; state.lastIdx = -1; });
+document.getElementById('btn-prev').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.max(0, getScene().idx - 1)].start + 0.02; state.lastIdx = -1; state.snapCam = true; });
+document.getElementById('btn-next').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.min(SCENES.length - 1, getScene().idx + 1)].start + 0.02; state.lastIdx = -1; state.snapCam = true; });
 
 
 const scrubEl = document.getElementById('scrub');
 const scrubAt = (cx) => {
   const r = scrubEl.getBoundingClientRect();
+  const prevIdx = getScene().idx;
   state.elapsed = clamp((cx - r.left) / r.width, 0, 1) * TOTAL_DUR;
   state.lastIdx = -1; state.lastPhrase = -1;
+  if (getScene().idx !== prevIdx) state.snapCam = true;
 };
 scrubEl.addEventListener('pointerdown', (e) => { runtime.scrub = true; scrubEl.setPointerCapture(e.pointerId); scrubAt(e.clientX); });
 scrubEl.addEventListener('pointermove', (e) => { if (runtime.scrub) scrubAt(e.clientX); });
@@ -589,11 +717,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') document.getElementById('btn-next').click();
   if (e.key === 'ArrowLeft') document.getElementById('btn-prev').click();
 });
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+window.addEventListener('resize', handleResize);
 
 export {
   setCam, getScene, setPlaying, clearOverrides, applyTrayLayout,

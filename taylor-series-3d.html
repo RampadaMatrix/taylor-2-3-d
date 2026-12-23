@@ -27,9 +27,9 @@
 <div id="label-layer" aria-hidden="true"></div>
 <svg id="tether-layer" aria-hidden="true">
   <path id="tether-path" d="" />
-  <circle id="tether-origin" cx="0" cy="0" r="3.2" />
-  <circle id="tether-ring" cx="0" cy="0" r="14" />
-  <polygon id="tether-arrow" points="0,0 -8,-4 -8,4" />
+  <circle id="tether-origin" cx="0" cy="0" r="2.4" />
+  <circle id="tether-dot" cx="0" cy="0" r="3.4" />
+  <polygon id="tether-arrow" points="0,0 -6.5,-3 -6.5,3" />
 </svg>
 
 <!-- Quiet Minimal Top Bar -->
@@ -57,7 +57,7 @@
 <aside class="hero-card" id="hero-card">
   <div class="tray-head" id="tray-head" title="Drag to reposition tray">
     <span class="tray-grip">⋮⋮</span>
-    <span class="tray-step" id="tray-step">1 / 10</span>
+    <span class="tray-step" id="tray-step">Act 1 / 8</span>
     <span class="tray-title" id="tray-title">The Foggy Launch</span>
     <div class="tray-tools">
       <button class="tray-tool" id="tray-auto" aria-pressed="true" title="Auto-place opposite focal point">Auto</button>
@@ -66,6 +66,14 @@
     </div>
   </div>
   <div class="tray-prog"><div class="tray-prog-fill" id="tray-prog-fill"></div></div>
+  <div class="tray-lens" role="group" aria-label="Label style">
+    <span class="tray-lens-lbl">Labels</span>
+    <div class="tray-lens-btns">
+      <button class="lens-btn" data-lens="words" aria-pressed="false" title="Keep labels in warm plain English">Words</button>
+      <button class="lens-btn" data-lens="auto" aria-pressed="true" title="Gradually unlock math shorthand as each idea is earned">Auto</button>
+      <button class="lens-btn" data-lens="math" aria-pressed="false" title="Show full formal math shorthand anytime">Math</button>
+    </div>
+  </div>
   <div class="hero-card-inner" id="hero-inner"></div>
 </aside>
 
@@ -81,8 +89,8 @@
 </aside>
 
 <!-- Collapsible Drawers (closed by default) -->
-<aside class="drawer" id="drawer-script"><h3>Lesson Screenplay (10 Steps · 23 Beats)</h3><div id="script-list"></div></aside>
-<aside class="drawer" id="drawer-math"><h3>Chromograph Terms at A (t = 0)</h3><div id="math-drawer-body"></div><p class="drawer-note">Hover any term above (or inside the caption card) to isolate its matching 3D curve and ribbon in the sky.</p></aside>
+<aside class="drawer" id="drawer-script"><h3>The Foggy Launch · 8 Acts</h3><div id="script-list"></div></aside>
+<aside class="drawer" id="drawer-math"><h3>Every Piece at Launch (t = 0)</h3><div id="math-drawer-body"></div><p class="drawer-note">Hover any row above (or in the story tray) to highlight its thin matching curve in the sky.</p></aside>
 
 <!-- Minimal Centered Transport Bar -->
 <footer class="transport">
@@ -96,11 +104,19 @@
     </div>
     <div class="scrub-dot" id="scrub-dot"></div>
   </div>
-  <div class="timecode" id="timecode">00:00 / 03:26</div>
+  <div class="timecode" id="timecode">00:00 / 08:18</div>
 </footer>
 
+<div class="lab-pill" aria-label="Study tools">
+  <button class="lab-btn" id="btn-bounds" aria-pressed="false" title="Show amber safety Error Band around the guess">Error Band</button>
+  <button class="lab-btn" id="btn-zoom" aria-pressed="false" title="Zoom into A(0, 1) to see curves straighten (×1 / ×10 / ×100)">Zoom ×1</button>
+  <button class="lab-btn" id="btn-sound" aria-pressed="false" title="Gentle musical chime when a guess matches">Sound</button>
+  <button class="lab-btn" id="btn-narrate" aria-pressed="false" title="Calm narrated voice walkthrough">Voice</button>
+</div>
+
 <div class="cam-pill" aria-label="Camera view">
-  <button class="cam-btn" data-cam="pad" aria-pressed="true">Pad</button>
+  <button class="cam-btn" data-cam="follow" aria-pressed="true" title="Auto-track active teaching focus">Follow</button>
+  <button class="cam-btn" data-cam="pad" aria-pressed="false">Pad</button>
   <button class="cam-btn" data-cam="shore" aria-pressed="false">Shore</button>
   <button class="cam-btn" data-cam="plates" aria-pressed="false">Plates</button>
   <button class="cam-btn" data-cam="fan" aria-pressed="false">Fan</button>

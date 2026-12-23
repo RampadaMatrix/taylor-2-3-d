@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { clamp } from './config.js';
 import { camera } from './world.js';
 import { state, setHoverPiece } from './state.js';
@@ -7,16 +8,13 @@ import { state, setHoverPiece } from './state.js';
 // ============================================================================
 const labelLayer = document.getElementById('label-layer');
 const labelPool = new Map();
+const labelState = new Map();
+const _projVec = new THREE.Vector3();
 function beginLabels() {
   for (const el of labelPool.values()) el.dataset.used = '0';
 }
-function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0, oy = 0, alpha = 1) {
+function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0, oy = 0, alpha = 1, isFocus = false) {
   if (alpha <= 0.03) return;
-  const v = worldPos.clone().project(camera);
-  if (v.z > 1 || v.z < -1) return;
-  const x = (v.x * 0.5 + 0.5) * window.innerWidth + ox;
-  const y = (-v.y * 0.5 + 0.5) * window.innerHeight + oy;
-  if (x < -80 || x > window.innerWidth + 80 || y < -40 || y > window.innerHeight + 40) return;
   let el = labelPool.get(id);
   if (!el) {
     el = document.createElement('div');
@@ -29,23 +27,39 @@ function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0,
   el.className = `lbl-3d ${cls} ${piece ? 'is-hoverable' : ''}`;
   if (state.hoverPiece && piece && state.hoverPiece !== piece) el.classList.add('is-dim');
   if (state.hoverPiece && piece && state.hoverPiece === piece) el.classList.add('is-lit');
+  if (isFocus && !state.hoverPiece) el.classList.add('is-focus');
   if (accent) el.style.setProperty('--lbl-c', accent);
   el.dataset.piece = piece || '';
   el.dataset.used = '1';
   if (el.innerHTML !== html) el.innerHTML = html;
-  el.style.display = '';
-  el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
-  el.style.opacity = String(alpha > 0.16 ? clamp(alpha * 2.2, 0, 1) : clamp(alpha, 0, 1));
+  labelState.set(id, {
+    x: worldPos.x,
+    y: worldPos.y,
+    z: worldPos.z,
+    ox,
+    oy,
+    alpha,
+    pinned: el.classList.contains('is-tick') || el.classList.contains('is-axis'),
+  });
 }
 function endLabels() {
-  // 4-pass 2D anti-overlap solver across ALL visible pills AND tick/axis guards!
+  // Project all queued labels using the FINAL current-frame camera matrix,
+  // then run the 4-pass 2D anti-overlap solver across ALL visible pills & ticks!
   const active = [];
-  for (const el of labelPool.values()) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  for (const [id, el] of labelPool.entries()) {
     if (el.dataset.used === '0') { el.style.display = 'none'; el.style.opacity = '0'; continue; }
-    const m = el.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
-    if (!m) continue;
-    const pinned = el.classList.contains('is-tick') || el.classList.contains('is-axis');
-    active.push({ el, pinned, x: parseFloat(m[1]), y: parseFloat(m[2]), w: el.offsetWidth || 84, h: el.offsetHeight || 24 });
+    const st = labelState.get(id);
+    if (!st) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    _projVec.set(st.x, st.y, st.z).project(camera);
+    if (_projVec.z > 1 || _projVec.z < -1) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    const x = (_projVec.x * 0.5 + 0.5) * w + st.ox;
+    const y = (-_projVec.y * 0.5 + 0.5) * h + st.oy;
+    if (x < -80 || x > w + 80 || y < -40 || y > h + 40) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    el.style.display = '';
+    el.style.opacity = String(st.alpha > 0.16 ? clamp(st.alpha * 2.2, 0, 1) : clamp(st.alpha, 0, 1));
+    active.push({ id, el, pinned: st.pinned, x, y, w: el.offsetWidth || 84, h: el.offsetHeight || 24 });
   }
   active.sort((a, b) => a.y - b.y);
   for (let pass = 0; pass < 4; pass++) {
@@ -65,9 +79,16 @@ function endLabels() {
     }
   }
   for (const item of active) {
-    if (item.pinned) continue;
     item.el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) translate(-50%, -50%)`;
+    const st = labelState.get(item.id);
+    if (st) st.rect = { left: item.x - item.w * 0.5, right: item.x + item.w * 0.5, top: item.y - item.h * 0.5, bottom: item.y + item.h * 0.5, cx: item.x, cy: item.y };
   }
 }
+function getLabelRect(id) {
+  const el = labelPool.get(id);
+  if (!el || el.dataset.used === '0' || el.style.display === 'none') return null;
+  const st = labelState.get(id);
+  return st?.rect || null;
+}
 
-export { beginLabels, putLabel, endLabels };
+export { beginLabels, putLabel, endLabels, getLabelRect };

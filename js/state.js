@@ -11,11 +11,24 @@ export const state = {
   camPos: new THREE.Vector3(...CAMS.pad.pos),
   camLook: new THREE.Vector3(...CAMS.pad.target),
   camLerp: false,
+  snapCam: false,
+  followTeacher: true,
   // Example 1/3
   exTask: 0, exDeg: 0, exReveal: false, cosA: 0, geomN: 3,
   // Exercise 1/4
   taskIdx: 0, c2: 0.15, c3: 0.33, cosC2: 0.25, sinTheta: 0.65,
   exMsg: '', exOk: false, exDone: [false, false, false, false],
+  // Pure visual study helpers
+  showBounds: false,
+  zoomMag: 1,
+  soundOn: false,
+  narrateOn: false,
+  labelLens: (() => {
+    try {
+      const v = window.localStorage?.getItem('taylor-label-lens');
+      return v === 'words' || v === 'math' || v === 'auto' ? v : 'auto';
+    } catch (_) { return 'auto'; }
+  })(),
 };
 
 export const runtime = {

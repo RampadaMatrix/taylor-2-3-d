@@ -103,18 +103,16 @@ function taylorSin(x, deg) {
 
 const fmtTime = (s) => `${String(Math.floor(Math.max(0, s) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, s)) % 60).padStart(2, '0')}`;
 
-// Step titles matching the 10-step 2D Math Studio curriculum
+// Act titles for the calm 8-act Class 10 guided discovery film
 const STEP_TITLES = [
   'The Foggy Launch',
-  'Add the Speedometer',
-  'Bending with c₂t²',
-  'Why Half? ½at² = 1/2!',
-  'Jerk & Why 3! = 6',
-  'The Taylor Blueprint',
-  'Contact Order & Horizon',
-  'Why cos(x) Is Even',
-  'The Convergence Wall',
-  'Compare Any Curve',
+  'Up Close Secret',
+  'Just the Height',
+  'Steady Speed',
+  'Pressing the Gas',
+  'Changing Push',
+  'Real Waves',
+  'Where It Stops',
 ];
 
 // High-contrast textbook print inks for KaTeX, phrases, tether & linked inset
@@ -125,7 +123,7 @@ const INK = {
 
 export const CAMS = {
   pad:    { pos: [PAD_X + 11.5, 4.2, PAD_Z + 19.5], target: [PAD_X, 5.2, PAD_Z] },
-  shore:  { pos: [0, 5.8, 22], target: [5.5, 25.0, PAD_Z] },
+  shore:  { pos: [0, 6.4, 34], target: [5.5, 26.8, PAD_Z] },
   plates: { pos: [14, 24.5, 16], target: [16.5, 28.0, PAD_Z] },
   fan:    { pos: [5.5, 9.5, 32], target: [6.0, 28.5, PAD_Z] },
 };

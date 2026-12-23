@@ -1,12 +1,35 @@
 import * as THREE from 'three';
 import { COLORS, PAD_Z, CLOUD_BASE_Y, M_SY, clamp, lerp, mathToWorld, launchPos, taylorE } from './config.js';
+import { computeCurveDrawRange } from './director.js';
+import { computeLaunchTraceState } from './physics.js';
 import { scene } from './world.js';
 
 // ============================================================================
 // 4. CONTINUOUS 3D MATH RIG (Anchored to Exact Point A = (0, 23.0, -72)!)
+//    Clearcoat lacquered drafting tubes, precision Point-A target assembly,
+//    machined error caliper, optical HUD plate frame & crisp pole barrier.
 // ============================================================================
 const mathRig = new THREE.Group();
 scene.add(mathRig);
+
+function makeInkTubeMat(color, opacity = 1, emissiveScale = 0.28) {
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: emissiveScale,
+    roughness: 0.26,
+    metalness: 0.18,
+    clearcoat: 0.62,
+    clearcoatRoughness: 0.20,
+    transparent: opacity < 0.99,
+    opacity,
+    depthWrite: opacity >= 0.75,
+  });
+}
+
+const Z_MATH = 0.18;
+const CURVE_T_MIN = -1.4;
+const CURVE_T_MAX = 1.5;
 
 function makeTubeCurve(fn, t0, t1, segs, radius, color, opacity = 1, zOff = 0) {
   const pts = [];
@@ -15,158 +38,333 @@ function makeTubeCurve(fn, t0, t1, segs, radius, color, opacity = 1, zOff = 0) {
     const val = fn(tt);
     pts.push(mathToWorld(tt, clamp(val, -2.2, 6.2), zOff));
   }
-  const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, radius, 8, false);
-  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+  const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, radius, 12, false);
+  const mat = makeInkTubeMat(color, opacity, 0.30);
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.userData = { segs, radSegs: 8, baseOpacity: opacity };
+  mesh.userData = { segs, radSegs: 12, baseOpacity: opacity, radius, t0, t1 };
   return mesh;
 }
-function updateTubeGeo(mesh, fn, t0, t1, zOff = 0) {
+function updateTubeGeo(mesh, fn, t0, t1, zOff = 0, radiusOverride = null) {
   const segs = mesh.userData.segs;
+  const radius = radiusOverride ?? mesh.userData.radius ?? 0.16;
   const pts = [];
   for (let i = 0; i <= segs; i++) {
     const tt = lerp(t0, t1, i / segs);
     pts.push(mathToWorld(tt, clamp(fn(tt), -2.2, 6.2), zOff));
   }
-  const next = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, 0.14, 8, false);
+  const next = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, radius, 12, false);
   mesh.geometry.dispose();
   mesh.geometry = next;
+}
+function setTubeRange(mesh, drawT, forceFull = false) {
+  const { segs, radSegs, t0 = CURVE_T_MIN, t1 = CURVE_T_MAX } = mesh.userData;
+  let startIdx = 0;
+  let cnt = segs * radSegs * 6;
+  if (!forceFull) {
+    const r = computeCurveDrawRange({ tMin: t0, tMax: t1, drawT, segs, radSegs });
+    startIdx = r.startIdx;
+    cnt = r.count;
+  }
+  mesh.geometry.setDrawRange(startIdx, cnt);
+  const op = mesh.material.opacity;
+  mesh.material.transparent = op < 0.985;
+  mesh.material.depthWrite = op >= 0.72;
+  mesh.visible = cnt > 0 && op > 0.015;
 }
 function setTubeFrac(mesh, frac) {
   const f = clamp(frac, 0, 1);
   const cnt = Math.floor(f * mesh.userData.segs) * mesh.userData.radSegs * 6;
   mesh.geometry.setDrawRange(0, cnt);
-  mesh.visible = cnt > 0 && mesh.material.opacity > 0.015;
+  const op = mesh.material.opacity;
+  mesh.material.transparent = op < 0.985;
+  mesh.material.depthWrite = op >= 0.72;
+  mesh.visible = cnt > 0 && op > 0.015;
 }
-function makeDashedCurve(fn, t0, t1, dashes, color, radius = 0.115, zOff = 0.05) {
+function makeDashedCurve(fn, t0, t1, dashes, color, radius = 0.145, zOff = 0.06) {
   const g = new THREE.Group();
   for (let i = 0; i < dashes; i++) {
     const u0 = i / dashes;
     const u1 = u0 + 0.56 / dashes;
-    const p0 = mathToWorld(lerp(t0, t1, u0), fn(lerp(t0, t1, u0)), zOff);
-    const p1 = mathToWorld(lerp(t0, t1, u1), fn(lerp(t0, t1, u1)), zOff);
+    const tt0 = lerp(t0, t1, u0);
+    const tt1 = lerp(t0, t1, u1);
+    const p0 = mathToWorld(tt0, fn(tt0), zOff);
+    const p1 = mathToWorld(tt1, fn(tt1), zOff);
     const len = p0.distanceTo(p1);
     const m = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius, len, 8),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 })
+      new THREE.CylinderGeometry(radius, radius, len, 12),
+      makeInkTubeMat(color, 0.96, 0.34)
     );
     m.position.copy(p0).lerp(p1, 0.5);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize());
-    m.userData = { uMid: (u0 + u1) * 0.5 };
+    m.userData = { tMid: (tt0 + tt1) * 0.5 };
     g.add(m);
   }
   return g;
 }
 
-// 4A. Real 3D Launch Vapor Trace (continuous into Point A)
-const launchPts = [];
-for (let i = 0; i <= 48; i++) launchPts.push(launchPos(i / 48).add(new THREE.Vector3(0, 0, 0.2)));
-const launchTube = new THREE.Mesh(
-  new THREE.TubeGeometry(new THREE.CatmullRomCurve3(launchPts), 48, 0.135, 8, false),
-  new THREE.MeshBasicMaterial({ color: COLORS.true, transparent: true, opacity: 0.92 })
-);
-launchTube.userData = { segs: 48, radSegs: 8 };
-mathRig.add(launchTube);
-
-// 4B. 3D Coordinate Axes anchored directly to Point A (0, 23.0, -72)
-//     Dark graphite over white clouds; upper h-axis fades cleanly to crisp ivory ONLY in deep space!
-const axesGroup = new THREE.Group();
-const tAxisMat = new THREE.MeshBasicMaterial({ color: 0x1b2733, transparent: true, opacity: 0 });
-const hTickMat = new THREE.MeshBasicMaterial({ color: 0x1b2733, transparent: true, opacity: 0 });
-const hConeMat = new THREE.MeshBasicMaterial({ color: 0x1b2733, transparent: true, opacity: 0 });
-const hShaftMat = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false,
-  uniforms: { uOpacity: { value: 0 }, uSpace: { value: 0 } },
-  vertexShader: `varying float vWorldY; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorldY = wp.y; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+// 4A. Abstract Unlit Dashed Mathematical Trajectory Projection (never a physical pipe!)
+const launchTube = new THREE.Group();
+const launchRibbonMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  uniforms: {
+    uTip: { value: 0 },
+    uOpacity: { value: 0.9 },
+    uSpace: { value: 0 },
+    uInSky: { value: 0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
   fragmentShader: `
-    uniform float uOpacity, uSpace;
-    varying float vWorldY;
-    void main(){
-      vec3 inkCloud = vec3(0.106, 0.153, 0.200); // crisp graphite #1b2733 over bright clouds
-      vec3 inkSpace = vec3(0.945, 0.965, 0.985); // crisp ivory #f1f6fb in deep indigo space
-      float upper = smoothstep(32.5, 38.5, vWorldY) * uSpace;
-      gl_FragColor = vec4(mix(inkCloud, inkSpace, upper), uOpacity);
+    uniform float uTip;
+    uniform float uOpacity;
+    uniform float uSpace;
+    uniform float uInSky;
+    varying vec2 vUv;
+    void main() {
+      float u = vUv.x;
+      if (uTip <= 0.06 || u > min(uTip, 1.0)) discard;
+
+      // Soft lift off the steel launchpad mount
+      float baseFade = smoothstep(0.045, 0.13, u);
+
+      // Clean open gap behind the hot rocket exhaust during liftoff;
+      // seamlessly hand off into Point A (u = 1) once in orbital sky math
+      float gapEnd = uTip - 0.055;
+      float gapStart = uTip - 0.155;
+      float headFade = mix(clamp((gapEnd - u) / max(0.001, gapEnd - gapStart), 0.0, 1.0), 1.0, step(0.5, uInSky) + (1.0 - step(0.5, uInSky)) * smoothstep(0.96, 0.995, uTip));
+      float spanMask = baseFade * headFade;
+      if (spanMask <= 0.01) discard;
+
+      // Crisp textbook dashes (matching dashed e^t above Point A)
+      float seg = fract(u * 24.0);
+      float dash = smoothstep(0.04, 0.11, seg) * (1.0 - smoothstep(0.50, 0.57, seg));
+
+      // Flat vector anti-aliased edge (ZERO 3D pipe shading or specular shine)
+      float edge = abs(vUv.y - 0.5) * 2.0;
+      float core = 1.0 - smoothstep(0.32, 0.96, edge);
+
+      float alpha = spanMask * dash * core * uOpacity;
+      if (alpha <= 0.01) discard;
+
+      vec3 colDay   = vec3(0.118, 0.294, 0.522); // #1e4b85 sapphire cobalt ink
+      vec3 colSpace = vec3(0.340, 0.610, 0.900); // crisp luminous cobalt in space
+      vec3 col = mix(colDay, colSpace, smoothstep(0.22, 0.72, uSpace));
+      gl_FragColor = vec4(col, alpha);
     }
   `,
 });
-const dropMat  = new THREE.LineDashedMaterial({ color: 0x1b2733, transparent: true, opacity: 0, dashSize: 0.6, gapSize: 0.4 });
-const hOriginBase = mathToWorld(0, 0, 0.1);
-const hAxisTop = mathToWorld(0, 5.05, 0.1);
+{
+  const segs = 96;
+  const halfW = 0.068;
+  const pos = new Float32Array((segs + 1) * 2 * 3);
+  const uv = new Float32Array((segs + 1) * 2 * 2);
+  const idx = [];
+  const pPrev = new THREE.Vector3();
+  const pNext = new THREE.Vector3();
+  const tang = new THREE.Vector3();
+  const perp = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const p = launchPos(u);
+    pPrev.copy(launchPos(Math.max(0, u - 0.01)));
+    pNext.copy(launchPos(Math.min(1, u + 0.01)));
+    tang.subVectors(pNext, pPrev).normalize();
+    perp.set(-tang.y, tang.x, 0).normalize();
+    const o = i * 6;
+    pos[o]     = p.x - perp.x * halfW; pos[o + 1] = p.y - perp.y * halfW; pos[o + 2] = p.z + 0.20;
+    pos[o + 3] = p.x + perp.x * halfW; pos[o + 4] = p.y + perp.y * halfW; pos[o + 5] = p.z + 0.20;
+    const uo = i * 4;
+    uv[uo] = u; uv[uo + 1] = 0;
+    uv[uo + 2] = u; uv[uo + 3] = 1;
+    if (i < segs) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const rib = new THREE.Mesh(geo, launchRibbonMat);
+  rib.renderOrder = 3;
+  launchTube.add(rib);
+}
+// Subtle unlit telemetry interval dots along the hypothetical flight path
+const launchDots = [];
+const launchDotGeo = new THREE.CircleGeometry(0.11, 16);
+for (const u of [0.18, 0.34, 0.50, 0.66, 0.82]) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: COLORS.true,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const dot = new THREE.Mesh(launchDotGeo, mat);
+  const p = launchPos(u);
+  dot.position.set(p.x, p.y, p.z + 0.22);
+  dot.renderOrder = 4;
+  dot.userData = { u };
+  dot.visible = false;
+  launchTube.add(dot);
+  launchDots.push(dot);
+}
+const _dotDayCol = new THREE.Color(COLORS.true);
+const _dotSpaceCol = new THREE.Color(0x579be6);
+function updateLaunchTrace(launchU, opacity, spaceBlend, inSkyMath) {
+  launchRibbonMat.uniforms.uTip.value = clamp(launchU, 0, 1.25);
+  launchRibbonMat.uniforms.uOpacity.value = opacity;
+  launchRibbonMat.uniforms.uSpace.value = spaceBlend;
+  launchRibbonMat.uniforms.uInSky.value = inSkyMath ? 1 : 0;
+  launchTube.visible = opacity > 0.015 && launchU > 0.06;
+  const inkB = clamp((spaceBlend - 0.22) / 0.50, 0, 1);
+  for (const d of launchDots) {
+    const a = computeLaunchTraceState({ u: d.userData.u, launchU, inSkyMath }) * opacity * 0.78;
+    d.visible = a > 0.02;
+    d.material.opacity = a;
+    d.material.color.lerpColors(_dotDayCol, _dotSpaceCol, inkB);
+  }
+}
+mathRig.add(launchTube);
+
+// 4B. 3D Coordinate Axes anchored directly to Point A (0, 23.0, -72)
+const axesGroup = new THREE.Group();
+const tAxisMat = new THREE.MeshStandardMaterial({ color: 0x1b2733, roughness: 0.36, metalness: 0.55, transparent: true, opacity: 0 });
+const hTickMat = new THREE.MeshStandardMaterial({ color: 0x1b2733, roughness: 0.36, metalness: 0.55, transparent: true, opacity: 0 });
+const hConeMat = new THREE.MeshStandardMaterial({ color: 0x1b2733, roughness: 0.35, metalness: 0.45, transparent: true, opacity: 0 });
+const hShaftMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { uOpacity: { value: 0 }, uSpace: { value: 0 } },
+  vertexShader: `void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uOpacity, uSpace;
+    void main(){
+      vec3 inkDay   = vec3(0.106, 0.153, 0.200);
+      vec3 inkSpace = vec3(0.90, 0.94, 0.98);
+      float k = smoothstep(0.22, 0.72, uSpace);
+      gl_FragColor = vec4(mix(inkDay, inkSpace, k), uOpacity);
+    }
+  `,
+});
+const dropMat = new THREE.LineDashedMaterial({ color: 0x1b2733, transparent: true, opacity: 0, dashSize: 0.6, gapSize: 0.4 });
+const hOriginBase = mathToWorld(0, 0, Z_MATH);
+const hAxisTop = mathToWorld(0, 5.05, Z_MATH);
 const hShaftLen = hAxisTop.y - hOriginBase.y;
-const hShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, hShaftLen, 10), hShaftMat);
-hShaft.position.set(0, (hOriginBase.y + hAxisTop.y) / 2, PAD_Z + 0.1);
-const hCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.78, 12), hConeMat);
+const hShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, hShaftLen, 12), hShaftMat);
+hShaft.position.set(0, (hOriginBase.y + hAxisTop.y) / 2, PAD_Z + Z_MATH);
+const hCone = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.62, 14), hConeMat);
 hCone.position.copy(hAxisTop);
 axesGroup.add(hShaft, hCone);
 
-const tShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 1, 10), tAxisMat);
+const tShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 1, 12), tAxisMat);
 tShaft.rotation.z = -Math.PI / 2;
-const tCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.78, 12), tAxisMat);
+const tCone = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.62, 14), tAxisMat);
 tCone.rotation.z = -Math.PI / 2;
 axesGroup.add(tShaft, tCone);
 
-const dropLineGeo = new THREE.BufferGeometry().setFromPoints([mathToWorld(0, 0, 0.15), mathToWorld(0, 1, 0.15)]);
+const dropLineGeo = new THREE.BufferGeometry().setFromPoints([mathToWorld(0, 0, Z_MATH), mathToWorld(0, 1, Z_MATH)]);
 const dropLine = new THREE.Line(dropLineGeo, dropMat);
 dropLine.computeLineDistances();
 axesGroup.add(dropLine);
 
-// Clean crisp ticks at t = 0, 1.0, 1.5 and h = 1.0, 2.5, 4.0
 const tickGroup = new THREE.Group();
-for (const tv of [0, 1.0, 1.5]) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.65, 0.11), tAxisMat);
-  m.position.copy(mathToWorld(tv, 0, 0.15)); tickGroup.add(m);
+for (const tv of [-1.0, 0, 0.5, 1.0, 1.5]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.075, tv % 1 === 0 ? 0.48 : 0.32, 0.075), tAxisMat);
+  m.position.copy(mathToWorld(tv, 0, Z_MATH)); tickGroup.add(m);
 }
-for (const hv of [1.0, 2.5, 4.0]) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.11, 0.11), hv >= 3.5 ? hConeMat : hTickMat);
-  m.position.copy(mathToWorld(0, hv, 0.15)); tickGroup.add(m);
+for (const hv of [1.0, 2.0, 3.0, 4.0, 5.0]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.075), hv >= 3.5 ? hConeMat : hTickMat);
+  m.position.copy(mathToWorld(0, hv, Z_MATH)); tickGroup.add(m);
 }
 axesGroup.add(tickGroup);
+
+// Crisp 3D Cartesian Blueprint Coordinate Grid (coplanar backdrop directly behind axes)
+const skyGridGroup = new THREE.Group();
+const gridMinorMat = new THREE.LineBasicMaterial({ color: 0x6f92b2, transparent: true, opacity: 0, depthWrite: false });
+const gridMajorMat = new THREE.LineBasicMaterial({ color: 0x8fb5d6, transparent: true, opacity: 0, depthWrite: false });
+{
+  const minorPts = [];
+  const majorPts = [];
+  for (let tv = -1.5; tv <= 1.75; tv += 0.5) {
+    const isMaj = Math.abs(tv - Math.round(tv)) < 0.01;
+    const arr = isMaj ? majorPts : minorPts;
+    arr.push(mathToWorld(tv, 0, Z_MATH - 0.16), mathToWorld(tv, 5.0, Z_MATH - 0.16));
+  }
+  for (let hv = 0; hv <= 5.05; hv += 0.5) {
+    const isMaj = Math.abs(hv - Math.round(hv)) < 0.01;
+    const arr = isMaj ? majorPts : minorPts;
+    arr.push(mathToWorld(-1.5, hv, Z_MATH - 0.16), mathToWorld(1.75, hv, Z_MATH - 0.16));
+  }
+  skyGridGroup.add(
+    new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(minorPts), gridMinorMat),
+    new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(majorPts), gridMajorMat)
+  );
+}
+axesGroup.add(skyGridGroup);
 mathRig.add(axesGroup);
 
-// 4C. Point A Anchor Bead, Pulsing Focus Ring, & Passing Flash Bead
+// 4C. Clean Jewel-Like Point A Anchor Dot (zero bulky ring collar!) & Soft Optical Glow
+const anchorPos = mathToWorld(0, 1, Z_MATH + 0.01);
 const anchorDot = new THREE.Mesh(
-  new THREE.SphereGeometry(0.42, 18, 14),
-  new THREE.MeshBasicMaterial({ color: COLORS.true, transparent: true, opacity: 1 })
+  new THREE.SphereGeometry(0.22, 24, 18),
+  makeInkTubeMat(COLORS.true, 1, 0.42)
 );
-anchorDot.position.copy(mathToWorld(0, 1, 0.35));
-const anchorRim = new THREE.Mesh(
-  new THREE.RingGeometry(0.44, 0.60, 28),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, side: THREE.DoubleSide })
-);
-anchorRim.position.copy(mathToWorld(0, 1, 0.38));
-const focusRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.68, 0.90, 36),
-  new THREE.MeshBasicMaterial({ color: 0xdfbb72, transparent: true, opacity: 0, side: THREE.DoubleSide })
-);
-focusRing.position.copy(mathToWorld(0, 1, 0.40));
-const flashBead = new THREE.Mesh(
-  new THREE.SphereGeometry(0.46, 16, 12),
-  new THREE.MeshBasicMaterial({ color: 0xfff3d4, transparent: true, opacity: 0 })
-);
-mathRig.add(anchorDot, anchorRim, focusRing, flashBead);
+anchorDot.position.copy(anchorPos);
+// Feather-soft optical glow sprite (zero hard ring edges — blends softly behind the active 3D point!)
+const _glowCanvas = document.createElement('canvas');
+_glowCanvas.width = 64; _glowCanvas.height = 64;
+{
+  const gCtx = _glowCanvas.getContext('2d');
+  const grad = gCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.48)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.12)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  gCtx.fillStyle = grad;
+  gCtx.fillRect(0, 0, 64, 64);
+}
+const _glowTex = new THREE.CanvasTexture(_glowCanvas);
+const spotGlowMat = new THREE.SpriteMaterial({
+  map: _glowTex, color: 0xf0c975, transparent: true, opacity: 0, depthWrite: false,
+});
+const spotGlow = new THREE.Sprite(spotGlowMat);
+spotGlow.renderOrder = 2;
+spotGlow.visible = false;
+scene.add(spotGlow);
 
-// 4D. 3D Forecast Curves & Smooth Pivot Rod (P₀ → P₁ morph!)
-const trueDash = makeDashedCurve((t) => Math.exp(t), 0, 1.5, 22, COLORS.true, 0.175, 0.04);
-const p0Tube = makeTubeCurve(() => 1, 0, 1.5, 40, 0.165, COLORS.p0, 1, 0.14);
-const p1Tube = makeTubeCurve((t) => 1 + t, 0, 1.5, 40, 0.165, COLORS.p1, 1, 0.18);
-const p2Tube = makeTubeCurve((t) => taylorE(t, 2, 0.5), 0, 1.5, 52, 0.165, COLORS.p2, 1, 0.22);
-const p3Tube = makeTubeCurve((t) => taylorE(t, 3, 0.5, 1/6), 0, 1.5, 56, 0.17, COLORS.p3, 1, 0.26);
+const flashBead = new THREE.Mesh(
+  new THREE.SphereGeometry(0.26, 18, 14),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 1.72, 1.18), toneMapped: false, transparent: true, opacity: 0 })
+);
+mathRig.add(anchorDot, flashBead);
+
+// 4D. Razor-Thin Fountain-Pen Ink Curves covering t ∈ [-1.4, 1.5]
+const trueDash = makeDashedCurve((t) => Math.exp(t), CURVE_T_MIN, CURVE_T_MAX, 48, COLORS.true, 0.048, Z_MATH);
+const p0Tube = makeTubeCurve(() => 1, CURVE_T_MIN, CURVE_T_MAX, 58, 0.050, COLORS.p0, 1, Z_MATH);
+const p1Tube = makeTubeCurve((t) => 1 + t, CURVE_T_MIN, CURVE_T_MAX, 58, 0.050, COLORS.p1, 1, Z_MATH + 0.01);
+const p2Tube = makeTubeCurve((t) => taylorE(t, 2, 0.5), CURVE_T_MIN, CURVE_T_MAX, 72, 0.052, COLORS.p2, 1, Z_MATH + 0.02);
+const p3Tube = makeTubeCurve((t) => taylorE(t, 3, 0.5, 1/6), CURVE_T_MIN, CURVE_T_MAX, 76, 0.054, COLORS.p3, 1, Z_MATH + 0.03);
 mathRig.add(trueDash, p0Tube, p1Tube, p2Tube, p3Tube);
 
-// Ghost trail tubes (n = 0..7 for Blueprint Scene 7)
 const ghostTubes = [];
 for (let n = 0; n <= 7; n++) {
-  const m = makeTubeCurve((t) => taylorE(t, n), 0, 1.5, 48, 0.085, n === 7 ? COLORS.p3 : COLORS.p1, 0.36, -0.15 + n * 0.01);
+  const m = makeTubeCurve((t) => taylorE(t, n), CURVE_T_MIN, CURVE_T_MAX, 64, 0.036, n === 7 ? COLORS.p3 : COLORS.p1, 0.42, Z_MATH - 0.04 + n * 0.004);
   m.visible = false;
   mathRig.add(m);
   ghostTubes.push(m);
 }
 
-// Smooth pivot bar anchored strictly at A(0, 1) — visually rotates P₀ into P₁!
 const pivotBar = new THREE.Group();
-pivotBar.position.copy(mathToWorld(0, 1, 0.30));
-const pivotRodMat = new THREE.MeshBasicMaterial({ color: COLORS.p0, transparent: true, opacity: 0 });
-const pivotRod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 15.2, 10), pivotRodMat);
+pivotBar.position.copy(mathToWorld(0, 1, Z_MATH + 0.02));
+const pivotRodMat = makeInkTubeMat(COLORS.p0, 0, 0.28);
+const pivotRod = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.050, 15.2, 10), pivotRodMat);
 pivotRod.rotation.z = -Math.PI / 2; pivotRod.position.x = 7.6;
 pivotBar.add(pivotRod);
 mathRig.add(pivotBar);
@@ -187,7 +385,7 @@ function makeRibbonBand(color, opacity, segs = 36) {
   grp.userData = { mesh, ribs, segs };
   return grp;
 }
-function updateRibbonBand(grp, fnLo, fnHi, tEnd, alpha, zOff = 0.08) {
+function updateRibbonBand(grp, fnLo, fnHi, tEnd, alpha, zOff = 0.14) {
   if (alpha <= 0.02 || tEnd <= 0.02) { grp.visible = false; return; }
   grp.visible = true;
   const segs = grp.userData.segs;
@@ -226,42 +424,55 @@ const bandP2 = makeRibbonBand(COLORS.p2, 0.18);
 const bandP3 = makeRibbonBand(COLORS.p3, 0.18);
 mathRig.add(bandP1, bandP2, bandP3);
 
-// 4F. 3D Slope Triangle at A (Δt = 1, Δh = 1) — crisp dark sage-graphite!
+// 4F. Crisp 3D Slope Triangle at A (solid translucent sage wedge + bold unlit bars — zero 1px hairline invisibility!)
 const slopeTri = new THREE.Group();
 {
-  const pA = mathToWorld(0, 1, 0.28), pB = mathToWorld(1, 1, 0.28), pC = mathToWorld(1, 2, 0.28);
-  const mat = new THREE.LineDashedMaterial({ color: 0x1c352d, transparent: true, opacity: 0.92, dashSize: 0.45, gapSize: 0.28 });
-  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([pA, pB, pC]), mat);
-  l.computeLineDistances();
-  slopeTri.add(l);
-  const corner = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(pB.x - 0.65, pB.y, pB.z),
-      new THREE.Vector3(pB.x - 0.65, pB.y + 0.65, pB.z),
-      new THREE.Vector3(pB.x, pB.y + 0.65, pB.z),
-    ]),
-    new THREE.LineBasicMaterial({ color: 0x1c352d, transparent: true, opacity: 0.88 })
-  );
-  slopeTri.add(corner);
+  const pA = mathToWorld(0, 1, Z_MATH + 0.01);
+  const pB = mathToWorld(1, 1, Z_MATH + 0.01);
+  const pC = mathToWorld(1, 2, Z_MATH + 0.01);
+  const triGeo = new THREE.BufferGeometry().setFromPoints([pA, pB, pC]);
+  const triFill = new THREE.Mesh(triGeo, new THREE.MeshBasicMaterial({
+    color: COLORS.p2, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false,
+  }));
+  triFill.userData.isFill = true;
+  slopeTri.add(triFill);
+
+  const barMat = new THREE.MeshBasicMaterial({ color: 0x3eb085, transparent: true, opacity: 0.92, depthWrite: false });
+  const runBar = new THREE.Mesh(new THREE.BoxGeometry(pB.x - pA.x, 0.10, 0.04), barMat);
+  runBar.position.set((pA.x + pB.x) * 0.5, pA.y, pA.z + 0.005);
+  const riseBar = new THREE.Mesh(new THREE.BoxGeometry(0.10, pC.y - pB.y, 0.04), barMat);
+  riseBar.position.set(pB.x, (pB.y + pC.y) * 0.5, pB.z + 0.005);
+  const cSz = 0.72;
+  const cornerH = new THREE.Mesh(new THREE.BoxGeometry(cSz, 0.065, 0.04), barMat);
+  cornerH.position.set(pB.x - cSz * 0.5, pB.y + cSz, pB.z + 0.006);
+  const cornerV = new THREE.Mesh(new THREE.BoxGeometry(0.065, cSz, 0.04), barMat);
+  cornerV.position.set(pB.x - cSz, pB.y + cSz * 0.5, pB.z + 0.006);
+  slopeTri.add(runBar, riseBar, cornerH, cornerV);
 }
 mathRig.add(slopeTri);
 
-// 4G. Bold Physical 3D Gap-Gauge Caliper (thick crimson bars + end caps — never 1px WebGL hairlines!)
+// 4G. Sculpted 3D Curly Brace Error Caliper ("}" on right, "{" on left) spanning Δ cleanly!
 const gapCaliper = new THREE.Group();
-const gapMat = new THREE.MeshBasicMaterial({ color: COLORS.err, transparent: true, opacity: 0.96 });
-const gapBar = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 1, 8), gapMat);
-const gapCapTop = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.14), gapMat);
-const gapCapBot = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.14), gapMat);
-gapCaliper.add(gapBar, gapCapTop, gapCapBot);
+const gapMat = new THREE.MeshPhysicalMaterial({
+  color: COLORS.err, emissive: COLORS.err, emissiveIntensity: 0.34,
+  roughness: 0.24, metalness: 0.42, clearcoat: 0.48, transparent: true, opacity: 0.97,
+});
+const gapBraceMesh = new THREE.Mesh(new THREE.BufferGeometry(), gapMat);
+const bridgeMat = new THREE.MeshStandardMaterial({
+  color: 0xd4ad5a, roughness: 0.28, metalness: 0.85, transparent: true, opacity: 0.95,
+});
+const gapBridgeTop = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), bridgeMat);
+const gapBridgeBot = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), bridgeMat);
+gapCaliper.add(gapBraceMesh, gapBridgeTop, gapBridgeBot);
 const guideGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-const guideLine = new THREE.Line(guideGeo, new THREE.LineDashedMaterial({ color: 0x243342, transparent: true, opacity: 0.62, dashSize: 0.55, gapSize: 0.38 }));
+const guideLine = new THREE.Line(guideGeo, new THREE.LineDashedMaterial({ color: 0x8fa8c2, transparent: true, opacity: 0.65, dashSize: 0.55, gapSize: 0.38 }));
 gapCaliper.add(guideLine);
 mathRig.add(gapCaliper);
 
-// Endpoint glowing tip spheres (locked to exact 3D curve ends!)
+// Delicate pinhead endpoint dots
 const makeTipDot = (col) => new THREE.Mesh(
-  new THREE.SphereGeometry(0.30, 14, 10),
-  new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 1 })
+  new THREE.SphereGeometry(0.155, 18, 14),
+  makeInkTubeMat(col, 1, 0.45)
 );
 const tipTrue = makeTipDot(COLORS.true);
 const tipP0 = makeTipDot(COLORS.p0);
@@ -270,75 +481,291 @@ const tipP2 = makeTipDot(COLORS.p2);
 const tipP3 = makeTipDot(COLORS.p3);
 mathRig.add(tipTrue, tipP0, tipP1, tipP2, tipP3);
 
-// 4I. Alternate 3D Sky Curve Group (cos recentering, 1/(1-x) pole wall, sin robot arm!)
+// 4G2. Living Instruments: Strobe Photo Beads + Dual Reading Hairlines (time floor ↓ & height pole ←)
+const strobeGroup = new THREE.Group();
+const strobeTimes = [0.25, 0.5, 1.0];
+const strobeEntries = strobeTimes.map((ts) => {
+  const hy = Math.exp(ts);
+  const pDot = mathToWorld(ts, hy, Z_MATH + 0.04);
+  const pLeft = mathToWorld(0, hy, Z_MATH + 0.01);
+  const pBot = mathToWorld(ts, 0, Z_MATH + 0.01);
+
+  const bead = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 18, 14),
+    new THREE.MeshBasicMaterial({ color: COLORS.true, transparent: true, opacity: 0, depthWrite: false })
+  );
+  bead.position.copy(pDot);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.30, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.position.copy(pDot);
+
+  const hGeo = new THREE.BufferGeometry().setFromPoints([pDot, pLeft]);
+  const hMat = new THREE.LineDashedMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, dashSize: 0.38, gapSize: 0.28 });
+  const hLine = new THREE.Line(hGeo, hMat);
+  hLine.computeLineDistances();
+
+  const vGeo = new THREE.BufferGeometry().setFromPoints([pDot, pBot]);
+  const vMat = new THREE.LineDashedMaterial({ color: 0x8f6620, transparent: true, opacity: 0, dashSize: 0.38, gapSize: 0.28 });
+  const vLine = new THREE.Line(vGeo, vMat);
+  vLine.computeLineDistances();
+
+  const footTick = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0x8f6620, transparent: true, opacity: 0, depthWrite: false })
+  );
+  footTick.position.copy(pBot);
+
+  const poleTick = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, depthWrite: false })
+  );
+  poleTick.position.copy(pLeft);
+
+  strobeGroup.add(bead, ring, hLine, vLine, footTick, poleTick);
+  return { t: ts, h: hy, pDot, pLeft, pBot, bead, ring, hLine, hMat, vLine, vMat, footTick, poleTick };
+});
+strobeGroup.visible = false;
+mathRig.add(strobeGroup);
+
+function updateStrobeGuides(alpha, maxT, sec = 0) {
+  strobeGroup.visible = alpha > 0.02;
+  if (!strobeGroup.visible) return [];
+  const active = [];
+  for (let i = 0; i < strobeEntries.length; i++) {
+    const e = strobeEntries[i];
+    const vis = clamp((maxT - e.t + 0.04) / 0.14, 0, 1) * alpha;
+    e.bead.visible = vis > 0.02;
+    e.ring.visible = vis > 0.02;
+    e.hLine.visible = vis > 0.02;
+    e.vLine.visible = vis > 0.02;
+    e.footTick.visible = vis > 0.02;
+    e.poleTick.visible = vis > 0.02;
+    if (vis > 0.02) {
+      e.bead.material.opacity = vis * 0.92;
+      const pulse = 1.0 + 0.16 * Math.sin(sec * 3.4 - i * 1.1);
+      e.ring.scale.setScalar(pulse);
+      e.ring.material.opacity = vis * 0.72;
+      e.hMat.opacity = vis * 0.85;
+      e.vMat.opacity = vis * 0.88;
+      e.footTick.material.opacity = vis * 0.95;
+      e.poleTick.material.opacity = vis * 0.95;
+      active.push({ ...e, vis });
+    }
+  }
+  return active;
+}
+
+// 4G3. Act 5 Physical "Why Curves Bend" Step Blocks (+1, +3, +5 → totals 1, 4, 9)
+const stepBlocksGroup = new THREE.Group();
+const STEP_T_LIST = [0.42, 0.84, 1.26];
+const STEP_UNIT_H = 0.24; // total rise = 1, 4, 9 units => +0.24, +0.96, +2.16 (max h = 3.16, generous sky headroom!)
+const STEP_SLICE_COLS = [0x8f6620, 0x265c48, 0x1a5663];
+const STEP_SLICES = [];
+{
+  // Faint straight steady-speed comparison bars (+1, +1, +1)
+  const refPts = [];
+  for (let k = 0; k < 3; k++) {
+    const tNow = STEP_T_LIST[k];
+    const hLin = 1 + (k + 1) * STEP_UNIT_H;
+    const pBot = mathToWorld(tNow, 1, Z_MATH - 0.04);
+    const pTop = mathToWorld(tNow, hLin, Z_MATH - 0.04);
+    refPts.push(pBot, pTop);
+  }
+  const baseLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      mathToWorld(0, 1, Z_MATH - 0.03),
+      mathToWorld(1.32, 1 + 3 * STEP_UNIT_H, Z_MATH - 0.03),
+    ]),
+    new THREE.LineDashedMaterial({ color: 0x573a78, transparent: true, opacity: 0, dashSize: 0.45, gapSize: 0.30 })
+  );
+  baseLine.computeLineDistances();
+  stepBlocksGroup.add(baseLine);
+  stepBlocksGroup.userData.refLine = baseLine;
+
+  const wBar = 2.05;
+  for (let k = 0; k < 3; k++) {
+    const tNow = STEP_T_LIST[k];
+    const pStart = mathToWorld(tNow, 1, Z_MATH + 0.02);
+    // Build stacked jump slices so learner literally counts prev + new slice!
+    for (let sIdx = 0; sIdx <= k; sIdx++) {
+      const hLo = 1 + sIdx * sIdx * STEP_UNIT_H;
+      const hHi = 1 + (sIdx + 1) * (sIdx + 1) * STEP_UNIT_H;
+      const yLo = mathToWorld(tNow, hLo, 0).y;
+      const yHi = mathToWorld(tNow, hHi, 0).y;
+      const boxH = Math.max(0.1, yHi - yLo - 0.06);
+      const isTop = sIdx === k;
+      const mat = new THREE.MeshBasicMaterial({
+        color: STEP_SLICE_COLS[sIdx],
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(wBar, boxH, 0.22), mat);
+      mesh.position.set(pStart.x, (yLo + yHi) * 0.5, PAD_Z + Z_MATH + 0.02);
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(wBar, boxH, 0.22)),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })
+      );
+      edges.position.copy(mesh.position);
+      stepBlocksGroup.add(mesh, edges);
+      STEP_SLICES.push({ k, sIdx, isTop, mesh, mat, edges, tNow, hHi, delta: 2 * sIdx + 1, total: (k + 1) * (k + 1) });
+    }
+  }
+  // Smooth curve connecting the tops (0, 1) -> (1, 1+1u) -> (2, 1+4u) -> (3, 1+9u)
+  const curvePts = [];
+  for (let i = 0; i <= 36; i++) {
+    const f = i / 36;
+    const tC = f * 1.26;
+    const kC = f * 3;
+    curvePts.push(mathToWorld(tC, 1 + kC * kC * STEP_UNIT_H, Z_MATH + 0.16));
+  }
+  const topCurveMat = new THREE.MeshBasicMaterial({ color: COLORS.p2, transparent: true, opacity: 0, depthWrite: false });
+  const topCurve = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts), 40, 0.068, 10, false), topCurveMat);
+  stepBlocksGroup.add(topCurve);
+  stepBlocksGroup.userData.topCurve = topCurve;
+  stepBlocksGroup.userData.topCurveMat = topCurveMat;
+}
+stepBlocksGroup.visible = false;
+mathRig.add(stepBlocksGroup);
+
+function updateStepBlocks(alpha, progress = 1) {
+  stepBlocksGroup.visible = alpha > 0.02;
+  if (!stepBlocksGroup.visible) return [];
+  const p = clamp(progress, 0, 1);
+  const refLine = stepBlocksGroup.userData.refLine;
+  refLine.material.opacity = alpha * 0.72 * clamp(p * 1.4, 0, 1);
+  const topCurveMat = stepBlocksGroup.userData.topCurveMat;
+  topCurveMat.opacity = alpha * 0.90 * clamp((p - 0.52) / 0.35, 0, 1);
+  const labels = [];
+  for (const sl of STEP_SLICES) {
+    const appearAt = sl.k * 0.24;
+    const vis = clamp((p - appearAt) / 0.20, 0, 1) * alpha;
+    sl.mesh.visible = vis > 0.02;
+    sl.edges.visible = vis > 0.02;
+    sl.mat.opacity = vis * (sl.isTop ? 0.78 : 0.34);
+    sl.edges.material.opacity = vis * (sl.isTop ? 0.55 : 0.24);
+    if (sl.isTop && vis > 0.25) {
+      labels.push({
+        k: sl.k,
+        delta: sl.delta,
+        total: sl.total,
+        topPos: mathToWorld(sl.tNow, sl.hHi, Z_MATH + 0.18),
+        botPos: mathToWorld(sl.tNow, 1, Z_MATH + 0.18),
+        vis,
+      });
+    }
+  }
+  return labels;
+}
+
+// 4I. Alternate 3D Sky Curve Optical HUD Plate (clean grid, crisp cliff barrier!)
 const altGroup = new THREE.Group();
 scene.add(altGroup);
-let altAxesDrawn = false;
-const altTrueTube = makeTubeCurve(() => 0, -2, 2, 72, 0.14, COLORS.true, 0.95, 0.1);
-const altTrueTubeR = makeTubeCurve(() => 0, 1.2, 2, 24, 0.14, COLORS.true, 0.95, 0.1);
+const altTrueTube = makeTubeCurve(() => 0, -2, 2, 72, 0.072, COLORS.true, 0.96, 0.16);
+const altTrueTubeR = makeTubeCurve(() => 0, 1.2, 2, 24, 0.072, COLORS.true, 0.96, 0.16);
 altTrueTubeR.visible = false;
-const altPolyTube = makeTubeCurve(() => 0, -2, 2, 72, 0.155, COLORS.p2, 0.95, 0.22);
-const altGhostTube = makeTubeCurve(() => 0, -2, 2, 72, 0.10, COLORS.p1, 0.50, 0.04);
-const altWall = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.18, 30),
-  new THREE.MeshBasicMaterial({ color: COLORS.err, transparent: true, opacity: 0.42, side: THREE.DoubleSide })
+const altPolyTube = makeTubeCurve(() => 0, -2, 2, 72, 0.078, COLORS.p2, 0.96, 0.34);
+const altGhostTube = makeTubeCurve(() => 0, -2, 2, 72, 0.052, COLORS.p1, 0.54, 0.04);
+
+// Ultra-subtle translucent glass drafting plate behind alternate curves
+const altBackPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(42, 28),
+  new THREE.MeshBasicMaterial({ color: 0xeaf2f8, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
 );
+altBackPlane.position.set(0, 0, -0.42);
+const altFrameEdges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.PlaneGeometry(42, 28)),
+  new THREE.LineBasicMaterial({ color: 0x3b536b, transparent: true, opacity: 0.34 })
+);
+altFrameEdges.position.set(0, 0, -0.38);
+
+const altGridMat = new THREE.LineBasicMaterial({ color: 0x5c7c96, transparent: true, opacity: 0.16, depthWrite: false });
+const altGridPts = [];
+for (let gx = -20; gx <= 20; gx += 4) {
+  altGridPts.push(new THREE.Vector3(gx, -14, -0.35), new THREE.Vector3(gx, 14, -0.35));
+}
+for (let gy = -12; gy <= 12; gy += 4) {
+  altGridPts.push(new THREE.Vector3(-20, gy, -0.35), new THREE.Vector3(20, gy, -0.35));
+}
+const altGrid = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(altGridPts), altGridMat);
+
+// Crisp Laser-Cut Crimson Energy-Contour Asymptote Barrier for x = +1
+const altWallMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(COLORS.err) } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uTime; uniform vec3 uColor; varying vec2 vUv;
+    void main(){
+      float edge = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+      float xDist = abs(vUv.x - 0.5) * 2.0;
+      float filament = smoothstep(0.15, 0.02, xDist);
+      float halo = exp(-pow(xDist * 2.2, 2.0)) * 0.28;
+      float ticks = smoothstep(0.25, 0.95, sin(vUv.y * 44.0 - uTime * 2.6)) * smoothstep(0.45, 0.08, xDist) * 0.22;
+      float a = edge * clamp(filament * 0.88 + halo + ticks, 0.0, 1.0);
+      vec3 col = mix(uColor, vec3(1.0, 0.86, 0.80), filament * 0.34);
+      gl_FragColor = vec4(col * (1.02 + filament * 0.2), a);
+    }
+  `,
+});
+const altWall = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 28), altWallMat);
 const altMirror = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.10, 30),
-  new THREE.MeshBasicMaterial({ color: COLORS.p0, transparent: true, opacity: 0.36, side: THREE.DoubleSide })
+  new THREE.PlaneGeometry(0.12, 28),
+  new THREE.MeshBasicMaterial({ color: COLORS.p0, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
 );
 const altSafeZone = new THREE.Mesh(
-  new THREE.PlaneGeometry(10, 30),
-  new THREE.MeshBasicMaterial({ color: COLORS.p2, transparent: true, opacity: 0.10, side: THREE.DoubleSide, depthWrite: false })
+  new THREE.PlaneGeometry(10, 28),
+  new THREE.MeshBasicMaterial({ color: COLORS.p2, transparent: true, opacity: 0.11, side: THREE.DoubleSide, depthWrite: false })
 );
-const altCenterDot = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), new THREE.MeshBasicMaterial({ color: COLORS.p0 }));
-const altProbeDot = new THREE.Mesh(new THREE.SphereGeometry(0.40, 16, 12), new THREE.MeshBasicMaterial({ color: COLORS.err }));
+const altCenterDot = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 16), makeInkTubeMat(COLORS.p0, 1, 0.42));
+const altProbeDot = new THREE.Mesh(new THREE.SphereGeometry(0.40, 20, 16), makeInkTubeMat(COLORS.err, 1, 0.45));
 const altAxes = new THREE.Group();
-const altYMat = hShaftMat.clone();
-altYMat.uniforms = { uOpacity: { value: 0.92 }, uSpace: { value: 1.0 } };
+const altYMat = new THREE.MeshStandardMaterial({ color: 0xe6eff8, roughness: 0.34, metalness: 0.42, transparent: true, opacity: 0.90 });
 {
-  const m = new THREE.MeshBasicMaterial({ color: 0x1b2733, transparent: true, opacity: 0.88 });
-  const xa = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 40, 8), m); xa.rotation.z = -Math.PI / 2;
-  const ya = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 28, 8), altYMat);
+  const xa = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 40, 10), altYMat); xa.rotation.z = -Math.PI / 2;
+  const ya = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 28, 10), altYMat);
   altAxes.add(xa, ya);
 }
-altGroup.add(altAxes, altSafeZone, altWall, altMirror, altTrueTube, altTrueTubeR, altGhostTube, altPolyTube, altCenterDot, altProbeDot);
+altGroup.add(altBackPlane, altFrameEdges, altGrid, altAxes, altSafeZone, altWall, altMirror, altTrueTube, altTrueTubeR, altGhostTube, altPolyTube, altCenterDot, altProbeDot);
 altGroup.position.set(10, 29, PAD_Z);
 altGroup.visible = false;
 
-function buildBranchPts(fn, x0, x1, segs, yScale, xScale, yMin = -2.4, yMax = 3.2) {
+// Cleanly clip branch curves at yMin/yMax instead of flattening vertices sideways along ceiling!
+function buildBranchPts(fn, x0, x1, segs, yScale, xScale, yMin = -2.4, yMax = 2.95) {
   const pts = [];
   for (let i = 0; i <= segs; i++) {
     const x = lerp(x0, x1, i / segs);
     const raw = fn(x);
-    if (!Number.isFinite(raw)) continue;
-    pts.push(new THREE.Vector3(x * xScale, clamp(raw, yMin, yMax) * yScale, 0.18));
+    if (!Number.isFinite(raw) || raw < yMin || raw > yMax) continue;
+    pts.push(new THREE.Vector3(x * xScale, raw * yScale, 0.18));
   }
   return pts;
 }
 function setAltCurve(fnTrue, fnPoly, fnGhost, xMin, xMax, yScale, xScale, centerPt, probePt, poleCfg) {
-  // Split around asymptote pole so CatmullRomCurve3 never receives NaN or bridges the wall!
-  const leftMax = poleCfg ? poleCfg.pole - 0.26 : xMax;
-  const lPts = buildBranchPts(fnTrue, xMin, leftMax, poleCfg ? 52 : 72, yScale, xScale);
+  const leftMax = poleCfg ? poleCfg.pole - 0.18 : xMax;
+  const lPts = buildBranchPts(fnTrue, xMin, leftMax, poleCfg ? 64 : 72, yScale, xScale);
   if (lPts.length >= 2) {
     altTrueTube.geometry.dispose();
-    altTrueTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lPts), 56, 0.145, 8, false);
+    altTrueTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lPts), 64, 0.072, 12, false);
     altTrueTube.visible = true;
   } else altTrueTube.visible = false;
 
-  if (poleCfg && xMax > poleCfg.pole + 0.26) {
-    const rPts = buildBranchPts(fnTrue, poleCfg.pole + 0.26, xMax, 24, yScale, xScale);
+  if (poleCfg && xMax > poleCfg.pole + 0.18) {
+    const rPts = buildBranchPts(fnTrue, poleCfg.pole + 0.18, xMax, 32, yScale, xScale, -2.9, 2.95);
     if (rPts.length >= 2) {
       altTrueTubeR.geometry.dispose();
-      altTrueTubeR.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 24, 0.145, 8, false);
+      altTrueTubeR.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 32, 0.072, 12, false);
       altTrueTubeR.visible = true;
     } else altTrueTubeR.visible = false;
   } else altTrueTubeR.visible = false;
 
-  const pPts = buildBranchPts(fnPoly, xMin, xMax, 72, yScale, xScale);
+  const pPts = buildBranchPts(fnPoly, xMin, xMax, 80, yScale, xScale);
   if (pPts.length >= 2) {
     altPolyTube.geometry.dispose();
-    altPolyTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pPts), 72, 0.155, 8, false);
+    altPolyTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pPts), 72, 0.078, 12, false);
     altPolyTube.visible = true;
   }
   altGhostTube.visible = !!fnGhost;
@@ -346,32 +773,35 @@ function setAltCurve(fnTrue, fnPoly, fnGhost, xMin, xMax, yScale, xScale, center
     const gPts = buildBranchPts(fnGhost, xMin, xMax, 72, yScale, xScale);
     if (gPts.length >= 2) {
       altGhostTube.geometry.dispose();
-      altGhostTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 72, 0.10, 8, false);
+      altGhostTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 72, 0.052, 10, false);
     }
   }
   altCenterDot.visible = !!centerPt;
-  if (centerPt) altCenterDot.position.set(centerPt[0] * xScale, clamp(centerPt[1], -2.4, 3.2) * yScale, 0.34);
+  if (centerPt) altCenterDot.position.set(centerPt[0] * xScale, clamp(centerPt[1], -2.4, 2.95) * yScale, 0.44);
   altProbeDot.visible = !!probePt;
-  if (probePt) altProbeDot.position.set(probePt[0] * xScale, clamp(probePt[1], -2.4, 3.2) * yScale, 0.38);
+  if (probePt) altProbeDot.position.set(probePt[0] * xScale, clamp(probePt[1], -2.4, 2.95) * yScale, 0.48);
   altWall.visible = !!poleCfg; altMirror.visible = !!poleCfg; altSafeZone.visible = !!poleCfg;
   if (poleCfg) {
-    altWall.position.set(poleCfg.pole * xScale, 2, 0);
-    altMirror.position.set(-poleCfg.pole * xScale, 2, 0);
+    altWall.position.set(poleCfg.pole * xScale, 0, 0);
+    altMirror.position.set(-poleCfg.pole * xScale, 0, 0);
     altSafeZone.scale.set((2 * poleCfg.pole * xScale) / 10, 1, 1);
-    altSafeZone.position.set(0, 2, -0.1);
+    altSafeZone.position.set(0, 0, -0.18);
   }
 }
 
 export {
-  mathRig, makeTubeCurve, updateTubeGeo, setTubeFrac, makeDashedCurve,
-  launchTube, axesGroup, tAxisMat, hTickMat, hConeMat, hShaftMat, dropMat,
-  hOriginBase, hAxisTop, tShaft, tCone, dropLine, tickGroup,
-  anchorDot, anchorRim, focusRing, flashBead,
+  Z_MATH, CURVE_T_MIN, CURVE_T_MAX,
+  mathRig, makeTubeCurve, updateTubeGeo, setTubeRange, setTubeFrac, makeDashedCurve,
+  launchTube, updateLaunchTrace, axesGroup, skyGridGroup, gridMinorMat, gridMajorMat,
+  tAxisMat, hTickMat, hConeMat, hShaftMat, dropMat,
+  hOriginBase, hAxisTop, hShaft, tShaft, tCone, dropLine, tickGroup,
+  anchorDot, spotGlow, spotGlowMat, flashBead,
   trueDash, p0Tube, p1Tube, p2Tube, p3Tube, ghostTubes,
   pivotBar, pivotRodMat,
   bandP1, bandP2, bandP3, updateRibbonBand,
   slopeTri,
-  gapCaliper, gapMat, gapBar, gapCapTop, gapCapBot, guideGeo, guideLine,
+  gapCaliper, gapMat, gapBraceMesh, gapBridgeTop, gapBridgeBot, bridgeMat, guideGeo, guideLine,
   tipTrue, tipP0, tipP1, tipP2, tipP3,
-  altGroup, altYMat, altCenterDot, altProbeDot, setAltCurve,
+  strobeGroup, updateStrobeGuides, stepBlocksGroup, updateStepBlocks,
+  altGroup, altYMat, altWallMat, altCenterDot, altProbeDot, setAltCurve,
 };
