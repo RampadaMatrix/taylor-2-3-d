@@ -1,0 +1,602 @@
+import { CAMS, HEX, INK, STEP_TITLES, clamp, taylorE, taylorCos, taylorSin, taylorGeom } from './config.js';
+import { SCENES, TOTAL_DUR } from './curriculum.js';
+import { state, runtime, renderTex, setHoverPiece, bindCrossHover } from './state.js';
+import { camera, renderer, controls } from './world.js';
+import { linkedInsetEl } from './inset.js';
+
+function setCam(k) {
+  document.querySelectorAll('.cam-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === k)));
+  const c = CAMS[k] || CAMS.shore;
+  state.camPos.set(...c.pos); state.camLook.set(...c.target); state.camLerp = true;
+}
+controls.addEventListener('start', () => { state.camLerp = false; });
+
+function getScene() {
+  for (let i = 0; i < SCENES.length; i++) {
+    const s = SCENES[i];
+    if (state.elapsed < s.end || i === SCENES.length - 1) return { s, idx: i, u: clamp((state.elapsed - s.start) / s.dur, 0, 1) };
+  }
+  return { s: SCENES[0], idx: 0, u: 0 };
+}
+
+const heroCard = document.getElementById('hero-card');
+const heroInner = document.getElementById('hero-inner');
+const trayStepEl = document.getElementById('tray-step');
+const trayTitleEl = document.getElementById('tray-title');
+const trayProgFill = document.getElementById('tray-prog-fill');
+const trayShowPill = document.getElementById('tray-show-pill');
+const btnTrayAuto = document.getElementById('tray-auto');
+const btnTrayDock = document.getElementById('tray-dock');
+const btnTrayHide = document.getElementById('tray-hide');
+const tetherPath = document.getElementById('tether-path');
+const tetherOrigin = document.getElementById('tether-origin');
+const tetherRing = document.getElementById('tether-ring');
+const tetherArrow = document.getElementById('tether-arrow');
+const topScene = document.getElementById('top-scene');
+const scrubFill = document.getElementById('scrub-fill');
+const scrubDot = document.getElementById('scrub-dot');
+const timecodeEl = document.getElementById('timecode');
+const btnPlay = document.getElementById('btn-play');
+
+function setPlaying(flag, byUser = false) {
+  state.playing = flag;
+  if (!flag && byUser) state.pausedByUser = true;
+  if (flag) state.pausedByUser = false;
+  btnPlay.textContent = state.playing ? '❚❚' : '▶';
+}
+function clearOverrides() {
+  state.overrideT = null; state.overrideC2 = null; state.overrideC3 = null; state.overrideDegN = null;
+  state.pausedByUser = false;
+}
+function applyTrayLayout() {
+  btnTrayAuto.setAttribute('aria-pressed', String(state.trayMode === 'auto'));
+  btnTrayDock.setAttribute('aria-pressed', String(state.trayMode === 'dock'));
+  heroCard.classList.toggle('is-hidden', state.trayHidden);
+  trayShowPill.classList.toggle('is-shown', state.trayHidden);
+  const scriptOpen = document.getElementById('drawer-script').classList.contains('is-open');
+  if (state.trayMode === 'drag' && state.trayPos && !scriptOpen) {
+    heroCard.classList.remove('shifted');
+    heroCard.style.left = `${state.trayPos.x}px`;
+    heroCard.style.top = `${state.trayPos.y}px`;
+  } else {
+    heroCard.style.left = '';
+    heroCard.style.top = '';
+    heroCard.classList.toggle('shifted', scriptOpen);
+  }
+}
+// Drag handle on .tray-head
+{
+  const head = document.getElementById('tray-head');
+  let dragging = false, offX = 0, offY = 0;
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true; head.setPointerCapture(e.pointerId);
+    const r = heroCard.getBoundingClientRect();
+    offX = e.clientX - r.left; offY = e.clientY - r.top;
+    state.trayMode = 'drag';
+    heroCard.classList.add('is-dragging');
+    applyTrayLayout();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const x = clamp(e.clientX - offX, 12, window.innerWidth - heroCard.offsetWidth - 12);
+    const y = clamp(e.clientY - offY, 56, window.innerHeight - 120);
+    state.trayPos = { x, y };
+    heroCard.style.left = `${x}px`; heroCard.style.top = `${y}px`;
+  });
+  head.addEventListener('pointerup', () => { dragging = false; heroCard.classList.remove('is-dragging'); });
+}
+btnTrayAuto.addEventListener('click', () => { state.trayMode = 'auto'; state.trayPos = null; applyTrayLayout(); });
+btnTrayDock.addEventListener('click', () => { state.trayMode = 'dock'; state.trayPos = null; applyTrayLayout(); });
+btnTrayHide.addEventListener('click', () => { state.trayHidden = true; applyTrayLayout(); });
+trayShowPill.addEventListener('click', () => { state.trayHidden = false; applyTrayLayout(); });
+
+function formatPhraseText(ph) {
+  const esc = (t) => t;
+  if (!ph.hl || !ph.text.includes(ph.hl)) return esc(ph.text);
+  const idx = ph.text.indexOf(ph.hl);
+  return `${ph.text.slice(0, idx)}<span class="ph-term" style="--seg-c:${ph.ink}">${ph.hl}</span>${ph.text.slice(idx + ph.hl.length)}`;
+}
+
+function buildLiveReadout(s, ev) {
+  const tok = (text, color, piece = '', emph = false) =>
+    `<span class="tr-tok${emph ? ' is-emph' : ''}"${piece ? ` data-piece="${piece}"` : ''} style="color:${color}">${text}</span>`;
+  const sep = (ch = ' · ') => `<span style="color:#85929d">${ch}</span>`;
+  const t = ev.drawT ?? 0;
+  if (s.step === 1) {
+    if (s.id === 'b01') {
+      const tt = Math.max(0, t);
+      return `${tok(`t = ${tt.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok(`launch 90° vertical → pitchover`, INK.true, 'true', true)}`;
+    }
+    return `${tok('t = 0 s', INK.p0, 'p0', true)}${sep(' → ')}${tok('height f(0) = 1.00', INK.true, 'true', true)}${sep()}${tok('f′(0) = 1.00', INK.p2, 'p2')}`;
+  }
+  if (s.id === 'b03') {
+    const yT = Math.exp(t), gap = Math.abs(yT - 1);
+    return `${tok(`t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`eᵗ = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok('P₀ = 1.00', INK.p0, 'p0')}${sep(' → ')}${tok(`gap ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
+  }
+  if (s.step === 2) {
+    const yT = Math.exp(t), yP = 1 + t, gap = Math.abs(yT - yP);
+    return `${tok(`t = ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep()}${tok(`eᵗ = ${yT.toFixed(2)}`, INK.true, 'true')}${sep(' vs ')}${tok(`P₁ = ${yP.toFixed(2)}`, INK.p1, 'p1')}${sep(' → ')}${tok(`gap ${gap.toFixed(2)}`, INK.err, 'err', true)}`;
+  }
+  if (s.step === 3 || s.step === 4) {
+    const c2 = ev.c2 ?? 0.5, ok = Math.abs(c2 - 0.5) < 0.035;
+    return `${tok(`c₂ = ${c2.toFixed(2)}`, INK.p2, 'p2', true)}${sep(' → ')}${tok(`P″(0) = ${(2 * c2).toFixed(2)}`, ok ? INK.p2 : INK.err, 'p2', true)}${sep()}${tok('target f″(0) = 1.00', INK.true, 'true')}`;
+  }
+  if (s.step === 5) {
+    const c3 = ev.c3 ?? (1 / 6), ok = Math.abs(c3 - 1 / 6) < 0.025;
+    return `${tok(`c₃ = ${c3.toFixed(3)}`, INK.p3, 'p3', true)}${sep(' → ')}${tok(`P‴(0) = ${(6 * c3).toFixed(2)}`, ok ? INK.p3 : INK.err, 'p3', true)}${sep()}${tok('target f‴(0) = 1.00', INK.true, 'true')}`;
+  }
+  if (s.step === 6) {
+    return `${tok('P₀ 1.00', INK.p0, 'p0')}${sep('  ')}${tok('P₁ 2.50', INK.p1, 'p1')}${sep('  ')}${tok('P₂ 3.63', INK.p2, 'p2')}${sep('  ')}${tok('P₃ 4.19', INK.p3, 'p3')}${sep('  ')}${tok('e¹·⁵ 4.48', INK.true, 'true', true)}`;
+  }
+  if (s.step === 7) {
+    const n = ev.ghostN ?? state.lessonDegN, yP = taylorE(1.5, n), yT = Math.exp(1.5), err = Math.abs(yT - yP);
+    return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`T_${n}(1.5) = ${yP.toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`err ${err < 0.001 ? '<0.001' : err.toFixed(3)}`, err < 0.01 ? INK.p2 : INK.err, 'err', true)}`;
+  }
+  if (s.altMode === 'cosSym') {
+    const n = ev.altN ?? 4, e2 = Math.abs(Math.cos(2) - taylorCos(2, n, 0));
+    return `${tok('cos(x)', INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`T_${n}(2) = ${taylorCos(2, n, 0).toFixed(3)}`, INK.p2, 'p2')}${sep(' → ')}${tok(`err ${e2.toFixed(3)}`, e2 < 0.05 ? INK.p2 : INK.err, 'err', true)}`;
+  }
+  if (s.altMode === 'cosShift') {
+    const a = ev.altA ?? 0, curv = -Math.cos(a);
+    return `${tok(`a = ${a.toFixed(2)}`, INK.p0, 'p0', true)}${sep()}${tok(`f″(a) = ${curv.toFixed(2)}`, Math.abs(curv) < 0.14 ? INK.err : INK.p2, 'p2', true)}${sep()}${tok('replace x → (x−a)', INK.true, 'true')}`;
+  }
+  if (s.altMode === 'geomWall') {
+    const n = ev.altN ?? state.lessonGeomN;
+    return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`x=0.5 err ${Math.abs(2 - taylorGeom(0.5, n)).toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`x=1.2 → ${taylorGeom(1.2, n).toFixed(1)}`, INK.err, 'err', true)}`;
+  }
+  const c = state.expCurve, n = state.expN;
+  const xP = c === 'geom' ? 0.5 : 1.5;
+  const act = c === 'exp' ? Math.exp(xP) : c === 'cos' ? Math.cos(xP) : c === 'sin' ? Math.sin(xP) : 1 / (1 - xP);
+  const pr = c === 'exp' ? taylorE(xP, n) : c === 'cos' ? taylorCos(xP, n, 0) : c === 'sin' ? taylorSin(xP, n) : taylorGeom(xP, n);
+  return `${tok(c === 'geom' ? '1/(1−x)' : c === 'exp' ? 'eˣ' : `${c}(x)`, INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`err(${xP}) ${Math.abs(act - pr).toFixed(4)}`, Math.abs(act - pr) < 0.02 ? INK.p2 : INK.err, 'err', true)}`;
+}
+
+function updateLiveReadoutOnly(s, ev) {
+  const el = document.getElementById('tray-readout-live');
+  if (el && state.mode === 'lesson') {
+    const html = buildLiveReadout(s, ev);
+    if (html !== runtime.lastReadoutHtml) {
+      runtime.lastReadoutHtml = html;
+      el.innerHTML = html;
+      bindCrossHover(el);
+    }
+  }
+}
+
+function updateTether(anchorKey, inkCol) {
+  const hideAll = () => {
+    tetherPath.style.opacity = '0';
+    tetherOrigin.style.opacity = '0';
+    tetherRing.style.opacity = '0';
+    tetherArrow.style.opacity = '0';
+  };
+  if (state.trayHidden || window.innerWidth < 720) { hideAll(); return; }
+  const tr = heroCard.getBoundingClientRect();
+  let tx = null, ty = null, isInset = false;
+  if (anchorKey === 'inset' && linkedInsetEl.classList.contains('is-open')) {
+    const ir = linkedInsetEl.getBoundingClientRect();
+    tx = ir.left - 2; ty = ir.top + ir.height * 0.42; isInset = true;
+  } else {
+    const wp = runtime.anchorPts[anchorKey] || runtime.anchorPts.ptA;
+    if (wp) {
+      const v = wp.clone().project(camera);
+      if (v.z >= -1 && v.z <= 1) {
+        tx = (v.x * 0.5 + 0.5) * window.innerWidth;
+        ty = (-v.y * 0.5 + 0.5) * window.innerHeight;
+      }
+    }
+  }
+  if (tx === null || ty === null) { hideAll(); return; }
+  // Don't draw tether if target sits directly underneath the tray itself
+  if (tx >= tr.left + 8 && tx <= tr.right - 8 && ty >= tr.top + 8 && ty <= tr.bottom - 8) { hideAll(); return; }
+  // Choose nearest clean side of the tray box
+  let sx, sy;
+  if (tx > tr.right + 12) { sx = tr.right; sy = clamp(ty, tr.top + 38, tr.bottom - 26); }
+  else if (tx < tr.left - 12) { sx = tr.left; sy = clamp(ty, tr.top + 38, tr.bottom - 26); }
+  else if (ty > tr.bottom + 12) { sx = clamp(tx, tr.left + 32, tr.right - 32); sy = tr.bottom; }
+  else { sx = clamp(tx, tr.left + 32, tr.right - 32); sy = tr.top; }
+
+  const dx = tx - sx, dy = ty - sy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 22) { hideAll(); return; }
+  // Pull endpoint slightly back from target center so arrow hugs ring cleanly
+  const back = isInset ? 2 : 16;
+  const ex = tx - (dx / dist) * back;
+  const ey = ty - (dy / dist) * back;
+  const cx = (sx + ex) * 0.5;
+  const bow = isInset ? -clamp(Math.abs(dx) * 0.12, 16, 46) : (ey > sy ? clamp(Math.abs(dx) * 0.16, 20, 56) : -clamp(Math.abs(dx) * 0.12, 16, 46));
+  const cy = (sy + ey) * 0.5 + bow;
+
+  tetherPath.setAttribute('d', `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+  tetherPath.style.stroke = inkCol;
+  tetherPath.style.opacity = '0.84';
+  tetherOrigin.setAttribute('cx', sx.toFixed(1));
+  tetherOrigin.setAttribute('cy', sy.toFixed(1));
+  tetherOrigin.style.fill = inkCol;
+  tetherOrigin.style.opacity = '0.9';
+  const ang = Math.atan2(ey - cy, ex - cx) * (180 / Math.PI);
+  tetherArrow.setAttribute('transform', `translate(${ex.toFixed(1)}, ${ey.toFixed(1)}) rotate(${ang.toFixed(1)})`);
+  tetherArrow.style.fill = inkCol;
+  tetherArrow.style.opacity = '0.92';
+  if (isInset) {
+    tetherRing.style.opacity = '0';
+  } else {
+    tetherRing.setAttribute('cx', tx.toFixed(1));
+    tetherRing.setAttribute('cy', ty.toFixed(1));
+    tetherRing.style.stroke = inkCol;
+    tetherRing.style.opacity = '0.78';
+  }
+}
+
+// Build timeline scene tick marks
+document.getElementById('scrub-ticks').innerHTML = SCENES.slice(1).map((s) =>
+  `<span class="scrub-tick" style="left:${((s.start / TOTAL_DUR) * 100).toFixed(2)}%"></span>`
+).join('');
+
+function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
+  if (state.mode === 'lesson') {
+    const s = sceneObj;
+    const activePh = s.phrases[clamp(phraseIdx, 0, s.phrases.length - 1)];
+    const uNow = clamp((state.elapsed - s.start) / s.dur, 0, 1);
+    const settling = uNow > s.raw / s.dur;
+    heroCard.style.setProperty('--card-accent', s.accent || INK.p0);
+    trayStepEl.textContent = `${s.step} / 10`;
+    trayTitleEl.textContent = s.step === 2 && s.id === 'b03' ? 'Blind Hold · P₀ = 1' : (STEP_TITLES[s.step - 1] || s.label);
+    trayProgFill.style.width = `${(uNow * 100).toFixed(1)}%`;
+    trayProgFill.classList.toggle('is-settle', settling);
+    if (!state.hoverAnchor) {
+      runtime.activeAnchorKey = activePh.anchor || 'ptA';
+      runtime.activeAnchorInk = activePh.ink || s.accent || INK.p0;
+    }
+
+    const proseHtml = s.phrases.map((ph, i) => {
+      const cls = i === phraseIdx ? 'is-active' : i < phraseIdx ? 'is-past' : '';
+      return `<span class="ph-seg ${cls}" data-anchor="${ph.anchor || 'ptA'}" data-piece="${ph.piece || ''}" data-ink="${ph.ink}" style="--seg-c:${ph.ink}">${formatPhraseText(ph)}</span>`;
+    }).join(' ');
+
+    let extraHtml = '';
+    if (s.inlineSlider) {
+      const cfg = s.inlineSlider;
+      const cur = cfg.key === 'c2' ? state.lessonC2 : state.lessonDegN;
+      const hit = Math.abs(cur - cfg.target) <= cfg.tol;
+      extraHtml += `<div class="chk-box">
+        <div>${s.checkpoint}</div>
+        <div class="hero-slider-row"><span>${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}</span><span>${hit ? '✓ Locked!' : cfg.key === 'c2' ? `2c₂ = ${(2 * cur).toFixed(2)}` : `err = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`}</span></div>
+        <input class="hero-slider" id="ls-sl" type="range" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" value="${cur}">
+      </div>`;
+    } else if (s.checkpoint) {
+      extraHtml += `<div class="chk-box"><div>${s.checkpoint}</div></div>`;
+    }
+    if (s.presets) {
+      const k = s.presets.key;
+      const curVal = k === 'lessonT' ? state.overrideT : k === 'lessonC2' ? (s.inlineSlider?.key === 'c2' ? state.lessonC2 : state.overrideC2) : k === 'lessonC3' ? state.overrideC3 : (s.inlineSlider?.key === 'degN' ? state.lessonDegN : state.overrideDegN);
+      extraHtml += `<div class="tray-presets"><span class="preset-lbl">${s.presets.label} =</span>${
+        s.presets.items.map(([lbl, val]) => `<button class="preset-chip" data-pk="${k}" data-pv="${val}" aria-pressed="${curVal !== null && Math.abs(curVal - val) < 0.01}">${lbl}</button>`).join('')
+      }</div>`;
+    }
+    if (s.step === 1 || s.step === 2 || s.step === 6) {
+      if (state.trayMode === 'auto' && !state.trayHidden) {
+        const scriptOpen = document.getElementById('drawer-script').classList.contains('is-open');
+        if (!scriptOpen) { heroCard.style.left = ''; heroCard.style.top = ''; }
+      }
+    }
+    if (s.step === 3 && state.trayMode === 'auto' && !state.trayHidden && !document.getElementById('drawer-script').classList.contains('is-open') && window.innerWidth >= 1180) {
+      // Shift slightly lower when the curve approaches top-left so the tether arcs effortlessly
+      heroCard.style.top = '88px';
+    }
+    if (s.inlineExplorer) {
+      extraHtml += `<div class="chk-box">
+        <div class="hero-choices">
+          ${[['exp','eˣ'],['cos','cos'],['sin','sin'],['geom','1/(1−x)']].map(([id,lbl]) =>
+            `<button class="hero-chip" data-expc="${id}" aria-pressed="${state.expCurve === id}">${lbl}</button>`).join('')}
+        </div>
+        <div class="hero-slider-row"><span>degree n = ${state.expN}</span><span>live 3D explorer</span></div>
+        <input class="hero-slider" id="exp-n" type="range" min="0" max="7" step="1" value="${state.expN}">
+      </div>`;
+    }
+    const wiBtns = (s.whatIf || []).map((w, i) =>
+      `<button class="why-toggle ${state.activeWhatIf === i ? 'is-active' : ''}" data-wi="${i}">${state.activeWhatIf === i ? 'Restore' : w.label}</button>`
+    ).join('');
+    const wiBox = (state.activeWhatIf !== null && s.whatIf?.[state.activeWhatIf])
+      ? `<div class="why-box"><b>Counterfactual: ${s.whatIf[state.activeWhatIf].label}</b>${s.whatIf[state.activeWhatIf].outcome}</div>` : '';
+
+    heroInner.innerHTML = `
+      <div class="tray-prose">${proseHtml}${settling ? '<span class="settle-dot" title="Pause & absorb"></span>' : ''}</div>
+      <div class="hero-eq">${renderTex(s.eq, s.sub)}</div>
+      <div class="tray-readout" id="tray-readout-live">${buildLiveReadout(s, runtime.lastEvSnap)}</div>
+      ${extraHtml}
+      ${state.pausedByUser ? '<div class="pause-note">Paused while exploring — press Play to resume Watch.</div>' : ''}
+      <div class="hero-why-row">
+        <button class="why-toggle" id="btn-why">${state.whyOpen ? 'Hide why' : 'Why?'}</button>
+        ${wiBtns}
+        ${state.whyOpen ? `<div class="why-box"><b>${s.whyQ}</b>${s.whyA}</div>` : ''}
+        ${wiBox}
+      </div>`;
+    heroInner.querySelectorAll('.ph-seg').forEach((el) => {
+      const focusSeg = () => {
+        state.hoverAnchor = el.dataset.anchor;
+        runtime.activeAnchorKey = el.dataset.anchor;
+        runtime.activeAnchorInk = el.dataset.ink || INK.p0;
+        if (el.dataset.piece) setHoverPiece(el.dataset.piece);
+        linkedInsetEl.classList.toggle('is-lit', el.dataset.anchor === 'inset');
+        updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk);
+      };
+      el.addEventListener('pointerenter', focusSeg);
+      el.addEventListener('click', focusSeg);
+      el.addEventListener('pointerleave', () => {
+        state.hoverAnchor = null;
+        runtime.activeAnchorKey = activePh.anchor || 'ptA';
+        runtime.activeAnchorInk = activePh.ink || s.accent || INK.p0;
+        setHoverPiece(null);
+        linkedInsetEl.classList.remove('is-lit');
+        updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk);
+      });
+    });
+    heroInner.querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.pk, v = Number(b.dataset.pv);
+      setPlaying(false, true);
+      if (k === 'lessonT') state.overrideT = v;
+      else if (k === 'lessonC2') { state.overrideC2 = v; state.lessonC2 = v; }
+      else if (k === 'lessonC3') state.overrideC3 = v;
+      else if (k === 'lessonDegN') { state.overrideDegN = v; state.lessonDegN = v; }
+      renderHeroCard(s, phraseIdx);
+    }));
+    heroInner.querySelector('#btn-why')?.addEventListener('click', () => { state.whyOpen = !state.whyOpen; renderHeroCard(s, phraseIdx); });
+    heroInner.querySelectorAll('[data-wi]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.wi);
+      state.activeWhatIf = state.activeWhatIf === i ? null : i;
+      if (state.activeWhatIf !== null && s.whatIf[i].key === 'geomN') state.lessonGeomN = 8;
+      if (state.activeWhatIf === null && s.whatIf[i].key === 'geomN') state.lessonGeomN = 4;
+      setPlaying(false, state.activeWhatIf !== null);
+      renderHeroCard(s, phraseIdx);
+    }));
+    heroInner.querySelector('#ls-sl')?.addEventListener('input', (e) => {
+      setPlaying(false, true);
+      if (s.inlineSlider.key === 'c2') { state.lessonC2 = Number(e.target.value); state.overrideC2 = state.lessonC2; }
+      else { state.lessonDegN = Number(e.target.value); state.overrideDegN = state.lessonDegN; }
+      renderHeroCard(s, phraseIdx);
+      heroInner.querySelector('#ls-sl')?.focus();
+    });
+    heroInner.querySelectorAll('[data-expc]').forEach((b) => b.addEventListener('click', () => {
+      state.expCurve = b.dataset.expc; renderHeroCard(s, phraseIdx);
+    }));
+    heroInner.querySelector('#exp-n')?.addEventListener('input', (e) => {
+      setPlaying(false, true);
+      state.expN = Number(e.target.value); renderHeroCard(s, phraseIdx);
+      heroInner.querySelector('#exp-n')?.focus();
+    });
+    bindCrossHover(heroInner);
+    return;
+  }
+
+  if (state.mode === 'example') {
+    heroCard.style.setProperty('--card-accent', INK.true);
+    trayStepEl.textContent = `EX ${state.exTask + 1} / 3`;
+    trayTitleEl.textContent = ['Blind Forecast', 'Recenter cos(x)', 'Convergence Wall'][state.exTask];
+    trayProgFill.style.width = `${(((state.exTask + 1) / 3) * 100).toFixed(0)}%`;
+    trayProgFill.classList.remove('is-settle');
+    runtime.activeAnchorKey = state.exTask === 0 ? 'forecast' : state.exTask === 1 ? 'altCenter' : 'altPole';
+    runtime.activeAnchorInk = state.exTask === 2 ? INK.err : INK.true;
+    const stepBar = `<div class="hero-stepper">
+      <div class="hero-eyebrow" style="margin:0">Example ${state.exTask + 1}/3</div>
+      <div class="hero-choices">
+        ${[0, 1, 2].map((i) => `<button class="hero-chip" data-ext="${i}" aria-pressed="${state.exTask === i}">${['eᵗ', 'cos', '1/(1−x)'][i]}</button>`).join('')}
+      </div></div>`;
+    if (state.exTask === 0) {
+      const est = taylorE(1.5, state.exDeg), err = Math.abs(Math.exp(1.5) - est);
+      heroInner.innerHTML = `${stepBar}<h2>Blind Forecast at t = 1.5</h2>
+        <div class="hero-eq">${renderTex(`P_${state.exDeg}(1.5) = ${est.toFixed(3)}`)}</div>
+        <div class="hero-controls">
+          <div class="hero-choices">${[0,1,2,3].map((d) => `<button class="hero-chip" data-exd="${d}" aria-pressed="${state.exDeg === d}">P${d}</button>`).join('')}</div>
+          <button class="hero-btn" id="btn-ex-rev">${state.exReveal ? 'Re-hide clouds' : 'Predict & lift clouds'}</button>
+          ${state.exReveal ? `<div class="hero-feedback ${err < 0.35 ? 'ok' : ''}">True <b>e¹·⁵ = 4.482</b> · error = <b>${err.toFixed(3)}</b>. Higher derivatives lock tighter near A!</div>` : `<div class="hero-feedback">Commit to a forecast degree before lifting the clouds above t = 1.5.</div>`}
+        </div>`;
+      heroInner.querySelectorAll('[data-exd]').forEach((b) => b.addEventListener('click', () => { state.exDeg = Number(b.dataset.exd); renderHeroCard(); }));
+      heroInner.querySelector('#btn-ex-rev')?.addEventListener('click', () => { state.exReveal = !state.exReveal; renderHeroCard(); });
+    } else if (state.exTask === 1) {
+      const a = state.cosA, curv = -Math.cos(a), flat = Math.abs(curv) < 0.14;
+      heroInner.innerHTML = `${stepBar}<h2>Recenter cos(x) at a</h2>
+        <div class="hero-eq">${renderTex(`\\begin{aligned}T_2(x)=\\;&\\cos(a)-\\sin(a)(x-a)\\\\&-\\tfrac{\\cos(a)}{2}(x-a)^2\\end{aligned}`)}</div>
+        <div class="hero-controls">
+          <div class="hero-slider-row"><span>a = ${a.toFixed(2)} rad</span><span>f″(a) = ${curv.toFixed(2)}</span></div>
+          <input class="hero-slider" id="sl-cosa" type="range" min="0" max="3.14" step="0.02" value="${a}">
+          <div class="hero-choices">
+            <button class="hero-chip" data-seta="0">Peak (0)</button>
+            <button class="hero-chip" data-seta="1.57">Inflection (π/2)</button>
+            <button class="hero-chip" data-seta="3.0">Trough (3.0)</button>
+          </div>
+          <div class="hero-feedback ${flat ? 'warn' : 'ok'}">${flat ? 'Inflection trap! At a = π/2, cos(a) = 0 so the quadratic term vanishes — T₂ flattens into a pure straight line.' : `Dashed plum shows the stale a = 0 parabola. Shifting center a moves the accurate neighborhood directly to x = ${a.toFixed(2)}.`}</div>
+        </div>`;
+      heroInner.querySelector('#sl-cosa')?.addEventListener('input', (e) => { state.cosA = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-cosa')?.focus(); });
+      heroInner.querySelectorAll('[data-seta]').forEach((b) => b.addEventListener('click', () => { state.cosA = Number(b.dataset.seta); renderHeroCard(); }));
+    } else {
+      const n = state.geomN, inVal = taylorGeom(0.5, n), outVal = taylorGeom(1.2, n);
+      heroInner.innerHTML = `${stepBar}<h2>Convergence Wall · 1/(1−x)</h2>
+        <div class="hero-eq">${renderTex(`\\frac{1}{1-x} = \\sum_{k=0}^{n} x^k \\quad (|x|<1)`)}</div>
+        <div class="hero-controls">
+          <div class="hero-slider-row"><span>degree n = ${n}</span><span>safe |x| &lt; 1</span></div>
+          <input class="hero-slider" id="sl-gn" type="range" min="0" max="7" step="1" value="${n}">
+          <div class="hero-feedback ${n >= 4 ? 'warn' : ''}">Inside (x = 0.5): <b>${inVal.toFixed(3)}</b> → 2.000.<br>Outside (x = 1.2): <b>${outVal.toFixed(2)}</b> — exploding! The pole at x = +1 sets radius R = 1, cutting off x = −1 too.</div>
+        </div>`;
+      heroInner.querySelector('#sl-gn')?.addEventListener('input', (e) => { state.geomN = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-gn')?.focus(); });
+    }
+    heroInner.querySelectorAll('[data-ext]').forEach((b) => b.addEventListener('click', () => {
+      state.exTask = Number(b.dataset.ext); state.exReveal = false;
+      setCam(state.exTask === 0 ? 'fan' : 'shore');
+      renderHeroCard();
+    }));
+    return;
+  }
+
+  // Constructivist Exercise 1/4
+  heroCard.style.setProperty('--card-accent', INK.p2);
+  const k = state.taskIdx;
+  trayStepEl.textContent = `Q ${k + 1} / 4`;
+  trayTitleEl.textContent = ['Tune Curvature c₂', 'Repair Overshoot c₃', 'Match cos(x) Peak', 'sin(θ) Arm Budget'][k];
+  trayProgFill.style.width = `${(((k + 1) / 4) * 100).toFixed(0)}%`;
+  trayProgFill.classList.remove('is-settle');
+  runtime.activeAnchorKey = k < 2 ? 'inset' : k === 2 ? 'altCenter' : 'altProbe';
+  runtime.activeAnchorInk = k < 2 ? INK.p2 : INK.err;
+  const exTabs = `<div class="hero-stepper">
+    <div class="hero-eyebrow" style="margin:0">Exercise ${k + 1}/4</div>
+    <div class="hero-choices">
+      ${[0,1,2,3].map((i) => `<button class="hero-chip" data-tk="${i}" aria-pressed="${k === i}">${['c₂', 'c₃', 'cos', 'sin'][i]}${state.exDone[i] ? ' ✓' : ''}</button>`).join('')}
+    </div></div>`;
+
+  if (k === 0) {
+    const est = taylorE(1.5, 2, state.c2);
+    heroInner.innerHTML = `${exTabs}<h2>Tune Curvature c₂ on eᵗ</h2>
+      <div class="hero-eq">${renderTex(`P_2(t) = 1 + t + \\textcolor{#265c48}{c_2}\\,t^2`)}</div>
+      <div class="hero-controls">
+        <div class="hero-slider-row"><span>c₂ = ${state.c2.toFixed(2)}</span><span>P₂(1.5) = ${est.toFixed(3)}</span></div>
+        <input class="hero-slider" id="sl-t" type="range" min="0" max="1" step="0.01" value="${state.c2}">
+        <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
+        ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Watch the <b>Derivative View</b> top-right: pivot P′(t) tangent to eᵗ at (0, 1).</div>`}
+      </div>`;
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c2 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
+      state.exOk = Math.abs(state.c2 - 0.5) <= 0.035;
+      if (state.exOk) state.exDone[0] = true;
+      state.exMsg = state.exOk ? 'Exact! Dividing by 2! = 2 gives 2(½) = 1 = f″(0), matching the ½at² triangle.' : `Your slope in f′(t) is 2c₂ = ${(2 * state.c2).toFixed(2)}, but e⁰ = 1. Adjust c₂ until P′ kisses eᵗ.`;
+      renderHeroCard();
+    });
+  } else if (k === 1) {
+    const est = taylorE(1.5, 3, 0.5, state.c3);
+    heroInner.innerHTML = `${exTabs}<h2>Repair Jerk Overshoot c₃</h2>
+      <div class="hero-eq">${renderTex(`P_3(t) = 1 + t + \\tfrac{t^2}{2} + \\textcolor{#1a5663}{c_3}\\,t^3`)}</div>
+      <div class="hero-controls">
+        <div class="hero-slider-row"><span>c₃ = ${state.c3.toFixed(3)}</span><span>P₃(1.5) = ${est.toFixed(3)}</span></div>
+        <input class="hero-slider" id="sl-t" type="range" min="0" max="0.45" step="0.005" value="${state.c3}">
+        <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
+        ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Starts broken at <b>c₃ = 0.33</b> (common 1/3 trap!). Watch <b>2nd Derivative View</b> top-right.</div>`}
+      </div>`;
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c3 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
+      state.exOk = Math.abs(state.c3 - 1 / 6) <= 0.022;
+      if (state.exOk) state.exDone[1] = true;
+      state.exMsg = state.exOk ? 'Locked! Dividing by 3! = 6 yields 0.167, cutting remaining error at t = 1.5 to 0.294.' : `Currently 6c₃ = ${(6 * state.c3).toFixed(2)} ≠ 1. Remember differentiating t³ brings down 3×2×1 = 6!`;
+      renderHeroCard();
+    });
+  } else if (k === 2) {
+    heroInner.innerHTML = `${exTabs}<h2>Twist: Match cos(x) Peak</h2>
+      <div class="hero-eq">${renderTex(`P(x) = 1 + \\textcolor{#265c48}{c_2}\\,x^2\\quad\\text{vs}\\;\\cos(x)`)}</div>
+      <div class="hero-controls">
+        <div class="hero-slider-row"><span>c₂ = ${state.cosC2.toFixed(2)}</span><span>P″(0) = ${(2 * state.cosC2).toFixed(2)}</span></div>
+        <input class="hero-slider" id="sl-t" type="range" min="-1.0" max="0.6" step="0.02" value="${state.cosC2}">
+        <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
+        ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Not every Taylor term is positive! Flip curvature downward to kiss the peak of cos(x).</div>`}
+      </div>`;
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.cosC2 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
+      state.exOk = Math.abs(state.cosC2 + 0.5) <= 0.04;
+      if (state.exOk) state.exDone[2] = true;
+      state.exMsg = state.exOk ? 'Exact! Since cos″(0) = −1, dividing by 2! gives c₂ = −0.50 → T₂(x) = 1 − ½x².' : `At x = 0, cos(x) bends downward (cos″(0) = −1). Your P″(0) = ${(2 * state.cosC2).toFixed(2)}.`;
+      renderHeroCard();
+    });
+  } else {
+    const th = state.sinTheta, e1 = Math.abs(Math.sin(th) - th), e3 = Math.abs(Math.sin(th) - (th - Math.pow(th, 3) / 6));
+    heroInner.innerHTML = `${exTabs}<h2>Transfer: sin(θ) Arm Budget</h2>
+      <div class="hero-eq">${renderTex(`T_1(\\theta)=\\theta\\quad\\text{vs}\\quad T_3(\\theta)=\\theta-\\tfrac{\\theta^3}{6}`)}</div>
+      <div class="hero-controls">
+        <div class="hero-slider-row"><span>θ = ${th.toFixed(2)} rad</span><span>T₁ err = ${e1.toFixed(3)}</span></div>
+        <input class="hero-slider" id="sl-t" type="range" min="0.1" max="1.6" step="0.02" value="${th}">
+        <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Pin 0.05 Limit</button></div>
+        ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Slide θ to the largest angle where <b>|sin θ − θ| ≤ 0.05</b>. T₃ error right now: <b>${e3.toFixed(4)}</b>.</div>`}
+      </div>`;
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.sinTheta = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
+      state.exOk = th >= 0.60 && th <= 0.72;
+      if (state.exOk) state.exDone[3] = true;
+      state.exMsg = state.exOk ? `Spot on! Near θ ≈ 0.67 rad (~38°), T₁ hits the 0.05 error limit — while T₃ stays accurate to ${e3.toFixed(4)}!` : `At θ = ${th.toFixed(2)}, T₁ error is ${e1.toFixed(3)} (target ≈ 0.050 near θ ≈ 0.67 rad).`;
+      renderHeroCard();
+    });
+  }
+  heroInner.querySelectorAll('[data-tk]').forEach((b) => b.addEventListener('click', () => {
+    state.taskIdx = Number(b.dataset.tk); state.exMsg = ''; state.exOk = false;
+    setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
+  }));
+  heroInner.querySelector('#btn-nxt')?.addEventListener('click', () => {
+    state.taskIdx = Math.min(3, state.taskIdx + 1); state.exMsg = ''; state.exOk = false;
+    setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
+  });
+}
+
+function renderDrawers() {
+  const { idx } = getScene();
+  document.getElementById('script-list').innerHTML = SCENES.map((s, i) => `
+    <button class="scene-btn ${i === idx && state.mode === 'lesson' ? 'is-active' : ''}" data-jmp="${i}">
+      <span class="num">${String(i + 1).padStart(2, '0')}</span>
+      <span><div class="ttl">${s.label}</div><div class="sub">${s.sub}</div></span>
+      <span class="dot" style="background:${s.dot}"></span>
+    </button>`).join('');
+  document.querySelectorAll('[data-jmp]').forEach((b) => b.addEventListener('click', () => {
+    state.mode = 'lesson'; syncModeTabs();
+    state.elapsed = SCENES[Number(b.dataset.jmp)].start + 0.02; state.lastIdx = -1; state.lastPhrase = -1;
+    renderDrawers();
+  }));
+  document.getElementById('math-drawer-body').innerHTML = [
+    ['p0', HEX.p0, 'P_0 = 1', '1.000'],
+    ['p1', HEX.p1, 'P_1 = 1 + t', '2.500'],
+    ['p2', HEX.p2, 'P_2 = 1 + t + \\tfrac{t^2}{2!}', '3.625'],
+    ['p3', HEX.p3, 'P_3 = 1 + t + \\tfrac{t^2}{2!} + \\tfrac{t^3}{3!}', '4.188'],
+    ['true', HEX.true, 'e^t\\;(t=1.5)', '4.482'],
+    ['err', HEX.err, '|e^{1.5} - P_3|', '0.294'],
+  ].map(([piece, c, tex, v]) =>
+    `<div class="math-row" data-piece="${piece}"><span class="dot" style="background:${c}"></span><span>${renderTex(tex)}</span><strong>${v}</strong></div>`
+  ).join('');
+  bindCrossHover(document.getElementById('drawer-math'));
+}
+
+function syncModeTabs() {
+  document.querySelectorAll('.mode-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
+}
+document.querySelectorAll('.mode-tab').forEach((b) => b.addEventListener('click', () => {
+  state.mode = b.dataset.mode; syncModeTabs(); state.exMsg = ''; state.exOk = false;
+  if (state.mode === 'example') setCam(state.exTask === 0 ? 'fan' : 'shore');
+  else if (state.mode === 'exercise') setCam(state.taskIdx < 2 ? 'plates' : 'shore');
+  else state.lastIdx = -1;
+  renderHeroCard();
+}));
+document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+document.getElementById('btn-script').addEventListener('click', (e) => {
+  const isOpen = document.getElementById('drawer-script').classList.toggle('is-open');
+  e.currentTarget.setAttribute('aria-pressed', String(isOpen));
+  applyTrayLayout();
+});
+document.getElementById('btn-math').addEventListener('click', (e) => {
+  const isOpen = document.getElementById('drawer-math').classList.toggle('is-open');
+  e.currentTarget.setAttribute('aria-pressed', String(isOpen));
+});
+btnPlay.addEventListener('click', () => { setPlaying(!state.playing, false); renderHeroCard(); });
+document.getElementById('btn-prev').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.max(0, getScene().idx - 1)].start + 0.02; state.lastIdx = -1; });
+document.getElementById('btn-next').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.min(SCENES.length - 1, getScene().idx + 1)].start + 0.02; state.lastIdx = -1; });
+
+
+const scrubEl = document.getElementById('scrub');
+const scrubAt = (cx) => {
+  const r = scrubEl.getBoundingClientRect();
+  state.elapsed = clamp((cx - r.left) / r.width, 0, 1) * TOTAL_DUR;
+  state.lastIdx = -1; state.lastPhrase = -1;
+};
+scrubEl.addEventListener('pointerdown', (e) => { runtime.scrub = true; scrubEl.setPointerCapture(e.pointerId); scrubAt(e.clientX); });
+scrubEl.addEventListener('pointermove', (e) => { if (runtime.scrub) scrubAt(e.clientX); });
+scrubEl.addEventListener('pointerup', () => { runtime.scrub = false; });
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
+  if (e.key === 'ArrowRight') document.getElementById('btn-next').click();
+  if (e.key === 'ArrowLeft') document.getElementById('btn-prev').click();
+});
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+export {
+  setCam, getScene, setPlaying, clearOverrides, applyTrayLayout,
+  updateLiveReadoutOnly, updateTether, renderHeroCard, renderDrawers,
+  heroCard, trayProgFill, topScene, scrubFill, scrubDot, timecodeEl, btnPlay,
+};

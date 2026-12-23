@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="light only" />
+<meta name="darkreader-lock" />
+<title>Math Studio · Taylor Series 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+
+<div id="stage"></div>
+<div id="label-layer" aria-hidden="true"></div>
+<svg id="tether-layer" aria-hidden="true">
+  <path id="tether-path" d="" />
+  <circle id="tether-origin" cx="0" cy="0" r="3.2" />
+  <circle id="tether-ring" cx="0" cy="0" r="14" />
+  <polygon id="tether-arrow" points="0,0 -8,-4 -8,4" />
+</svg>
+
+<!-- Quiet Minimal Top Bar -->
+<header class="topbar">
+  <div class="brand-pill">
+    <span class="integral-mark">∫</span>
+    <span class="brand-name">Math Studio</span>
+    <span class="brand-sep"></span>
+    <span class="brand-dot"></span>
+    <span class="brand-scene" id="top-scene">Taylor Series 3D · Pad Ignition</span>
+  </div>
+  <div class="top-right">
+    <div class="mode-tabs" role="tablist" aria-label="Studio mode">
+      <button class="mode-tab" data-mode="lesson" aria-pressed="true">Lesson</button>
+      <button class="mode-tab" data-mode="example" aria-pressed="false">Example</button>
+      <button class="mode-tab" data-mode="exercise" aria-pressed="false">Exercise</button>
+    </div>
+    <button class="drawer-btn" id="btn-script" aria-pressed="false">Script</button>
+    <button class="drawer-btn" id="btn-math" aria-pressed="false">Math</button>
+  </div>
+</header>
+
+<!-- Warm Paper Draggable/Dockable Hands-On Teaching Tray -->
+<button class="tray-show-pill" id="tray-show-pill" title="Show teaching tray">⋮⋮ Show Teaching Tray</button>
+<aside class="hero-card" id="hero-card">
+  <div class="tray-head" id="tray-head" title="Drag to reposition tray">
+    <span class="tray-grip">⋮⋮</span>
+    <span class="tray-step" id="tray-step">1 / 10</span>
+    <span class="tray-title" id="tray-title">The Foggy Launch</span>
+    <div class="tray-tools">
+      <button class="tray-tool" id="tray-auto" aria-pressed="true" title="Auto-place opposite focal point">Auto</button>
+      <button class="tray-tool" id="tray-dock" aria-pressed="false" title="Dock tray top-left">Dock</button>
+      <button class="tray-tool" id="tray-hide" title="Hide tray">Hide</button>
+    </div>
+  </div>
+  <div class="tray-prog"><div class="tray-prog-fill" id="tray-prog-fill"></div></div>
+  <div class="hero-card-inner" id="hero-inner"></div>
+</aside>
+
+<!-- Crisp HiDPI Warm-Paper Linked Proof Inset (Top-Right) -->
+<aside class="linked-inset" id="linked-inset" aria-label="Linked mathematical view">
+  <div class="inset-head">
+    <span class="inset-title" id="inset-title">DERIVATIVE VIEW</span>
+    <span class="inset-sub" id="inset-sub">f′(t) vs P′(t)</span>
+  </div>
+  <canvas id="inset-canvas" width="532" height="316"></canvas>
+  <div class="inset-legend" id="inset-legend"></div>
+  <div class="inset-foot" id="inset-foot"></div>
+</aside>
+
+<!-- Collapsible Drawers (closed by default) -->
+<aside class="drawer" id="drawer-script"><h3>Lesson Screenplay (10 Steps · 23 Beats)</h3><div id="script-list"></div></aside>
+<aside class="drawer" id="drawer-math"><h3>Chromograph Terms at A (t = 0)</h3><div id="math-drawer-body"></div><p class="drawer-note">Hover any term above (or inside the caption card) to isolate its matching 3D curve and ribbon in the sky.</p></aside>
+
+<!-- Minimal Centered Transport Bar -->
+<footer class="transport">
+  <button class="tr-btn" id="btn-prev" title="Previous scene (←)">◀</button>
+  <button class="tr-btn play" id="btn-play" title="Play / Pause (Space)">❚❚</button>
+  <button class="tr-btn" id="btn-next" title="Next scene (→)">▶</button>
+  <div class="scrub" id="scrub">
+    <div class="scrub-rail">
+      <div class="scrub-fill" id="scrub-fill"></div>
+      <div class="scrub-ticks" id="scrub-ticks"></div>
+    </div>
+    <div class="scrub-dot" id="scrub-dot"></div>
+  </div>
+  <div class="timecode" id="timecode">00:00 / 03:26</div>
+</footer>
+
+<div class="cam-pill" aria-label="Camera view">
+  <button class="cam-btn" data-cam="pad" aria-pressed="true">Pad</button>
+  <button class="cam-btn" data-cam="shore" aria-pressed="false">Shore</button>
+  <button class="cam-btn" data-cam="plates" aria-pressed="false">Plates</button>
+  <button class="cam-btn" data-cam="fan" aria-pressed="false">Fan</button>
+</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
