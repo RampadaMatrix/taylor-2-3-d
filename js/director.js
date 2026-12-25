@@ -155,16 +155,18 @@ export function computeCameraGoal({
   }
 
   if (sceneId === 'b02') {
-    const k = clamp(u, 0, 1);
+    const kTrack = clamp((u - 0.40) / 0.52, 0, 1);
+    const kEase = kTrack * kTrack * (3 - 2 * kTrack);
     const mid = frameMathRegion({
       minT: -0.35, maxT: 0.85, minH: -0.10, maxH: 2.15,
       padZ, cloudBaseY, mSx, mSy, plateOpen: false,
       yawBias: -0.14, pitchDrop: -1.1, zoomScale: 1.02, minDist: 29, maxDist: 44,
     });
-    const trackY = clamp(rocketPos.y, 10, cloudBaseY + 1.0);
+    const trackX = clamp(rocketPos.x + 1.4, padX + 4.0, 2.0);
+    const trackY = clamp(rocketPos.y, 14.0, cloudBaseY + 1.0);
     return {
-      pos: [lerp(-2.0, mid.pos[0], k), lerp(8.5, mid.pos[1], k), lerp(padZ + 38, mid.pos[2], k)],
-      target: [lerp(padX * 0.45, mid.target[0], k), lerp(trackY * 0.78, mid.target[1], k), padZ],
+      pos: [lerp(trackX + 4.8, mid.pos[0], kEase), lerp(trackY - 1.6, mid.pos[1], kEase), lerp(padZ + 25.0, mid.pos[2], kEase)],
+      target: [lerp(rocketPos.x * 0.85, mid.target[0], kEase), lerp(trackY + 0.6, mid.target[1], kEase), padZ],
     };
   }
 
@@ -339,3 +341,146 @@ export function computeCurveDrawRange({ tMin = -1.4, tMax = 1.5, drawT = 1.5, se
   const count = Math.max(0, s1 - s0) * radSegs * 6;
   return { startIdx, count, s0, s1 };
 }
+
+const PIECE_META = {
+  true: { label: 'Actual eᵗ', short: 'eᵗ', word: 'Actual path', anchor: 'rocket', color: '#1e4b85', spaceColor: '#8ab8e6' },
+  p0:   { label: 'Flat P₀', short: 'P₀', word: 'Flat guess', anchor: 'ptA', color: '#7d5a1c', spaceColor: '#e2be72' },
+  p1:   { label: 'Line P₁', short: 'P₁', word: 'Straight line', anchor: 'forecast', color: '#573a78', spaceColor: '#c8afe6' },
+  p2:   { label: 'Curve P₂', short: 'P₂', word: 'Bent curve', anchor: 'forecast', color: '#265c48', spaceColor: '#88c4aa' },
+  p3:   { label: 'Cubic P₃', short: 'P₃', word: 'Twist curve', anchor: 'forecast', color: '#1a5663', spaceColor: '#83c2ce' },
+  err:  { label: 'Miss Δ', short: 'Δ', word: 'Miss gap', anchor: 'gap', color: '#8b3626', spaceColor: '#e29481' },
+};
+
+export function resolveFocusPiece({ hoverPiece = null, pinnedPiece = null } = {}) {
+  return hoverPiece || pinnedPiece || null;
+}
+
+export function getPieceMeta(piece, stage = 4) {
+  const m = PIECE_META[piece];
+  if (!m) return null;
+  return {
+    ...m,
+    displayLabel: stage <= 1 ? m.word : m.label,
+  };
+}
+
+export function getInsetLegendPiece(kind, index) {
+  const map = {
+    loupe: ['true', 'p1', 'p2'],
+    deriv: ['true', 'p2'],
+    area: ['p2', 'p0'],
+    d2: ['true', 'p3'],
+    rem: ['err'],
+    cosrem: ['err'],
+    sinrem: ['err'],
+    cliff: ['p2', 'err'],
+  };
+  const arr = map[kind];
+  return (arr && arr[index]) || null;
+}
+
+const COLOR_TO_PIECE = new Map([
+  ['#1e4b85', 'true'], ['rgb(30, 75, 133)', 'true'], ['#8ab8e6', 'true'], ['#92c0f0', 'true'], ['rgb(138, 184, 230)', 'true'],
+  ['#7d5a1c', 'p0'], ['rgb(125, 90, 28)', 'p0'], ['#e2be72', 'p0'], ['#e6c57a', 'p0'], ['rgb(226, 190, 114)', 'p0'],
+  ['#573a78', 'p1'], ['rgb(87, 58, 120)', 'p1'], ['#c8afe6', 'p1'], ['#cdb5ea', 'p1'], ['rgb(200, 175, 230)', 'p1'],
+  ['#265c48', 'p2'], ['rgb(38, 92, 72)', 'p2'], ['#1b5e46', 'p2'], ['#88c4aa', 'p2'], ['#8ecfb4', 'p2'], ['rgb(136, 196, 170)', 'p2'],
+  ['#1a5663', 'p3'], ['rgb(26, 86, 99)', 'p3'], ['#83c2ce', 'p3'], ['#8ad0dc', 'p3'], ['rgb(131, 194, 206)', 'p3'],
+  ['#8b3626', 'err'], ['rgb(139, 54, 38)', 'err'], ['#c4642f', 'err'], ['#b05421', 'err'], ['#e29481', 'err'], ['#eba08e', 'err'], ['rgb(226, 148, 129)', 'err'],
+]);
+
+export function matchColorToPiece(rawColor = '') {
+  if (!rawColor) return null;
+  return COLOR_TO_PIECE.get(String(rawColor).trim().toLowerCase()) || null;
+}
+
+/**
+ * Pure quadratic tether router that chooses the nearest clean tray edge and
+ * arches gently around visible axis/callout label rectangles instead of slicing through text.
+ */
+export function computeTetherRoute({
+  trayRect,
+  targetX,
+  targetY,
+  toCard = false,
+  obstacles = [],
+  minDist = 28,
+} = {}) {
+  if (!trayRect || !Number.isFinite(targetX) || !Number.isFinite(targetY)) return null;
+  // Suppress if target lies inside tray itself
+  if (targetX >= trayRect.left + 8 && targetX <= trayRect.right - 8 && targetY >= trayRect.top + 8 && targetY <= trayRect.bottom - 8) {
+    return null;
+  }
+  let sx, sy;
+  if (targetX > trayRect.right + 12) {
+    sx = trayRect.right;
+    sy = clamp(targetY, trayRect.top + (toCard ? 24 : 38), trayRect.bottom - 26);
+  } else if (targetX < trayRect.left - 12) {
+    sx = trayRect.left;
+    sy = clamp(targetY, trayRect.top + (toCard ? 24 : 38), trayRect.bottom - 26);
+  } else if (targetY > trayRect.bottom + 12) {
+    sx = clamp(targetX, trayRect.left + 32, trayRect.right - 32);
+    sy = trayRect.bottom;
+  } else {
+    sx = clamp(targetX, trayRect.left + 32, trayRect.right - 32);
+    sy = trayRect.top;
+  }
+
+  const dx = targetX - sx;
+  const dy = targetY - sy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < minDist) return null;
+
+  const back = toCard ? 3 : 7;
+  const ex = targetX - (dx / dist) * back;
+  const ey = targetY - (dy / dist) * back;
+  const cx = (sx + ex) * 0.5;
+  let cy = (sy + ey) * 0.5 + (toCard ? -clamp(Math.abs(dx) * 0.08, 12, 34) : (ey > sy ? clamp(Math.abs(dx) * 0.12, 14, 42) : -clamp(Math.abs(dx) * 0.10, 12, 34)));
+
+  // Evaluate quadratic curve samples against obstacle label rects; if any sample intersects, arch clearly above/below
+  const hitsObstacle = (testCy) => {
+    for (const ob of obstacles) {
+      if (!ob) continue;
+      const padX = 10, padY = 8;
+      for (let i = 1; i <= 11; i++) {
+        const t = i / 12;
+        const mt = 1 - t;
+        const qx = mt * mt * sx + 2 * mt * t * cx + t * t * ex;
+        const qy = mt * mt * sy + 2 * mt * t * testCy + t * t * ey;
+        if (qx >= ob.left - padX && qx <= ob.right + padX && qy >= ob.top - padY && qy <= ob.bottom + padY) {
+          return ob;
+        }
+      }
+    }
+    return null;
+  };
+
+  let hit = hitsObstacle(cy);
+  if (hit) {
+    // Prefer arching gracefully ABOVE the highest blocking obstacle (keeps top sky clean)
+    let minTop = hit.top;
+    let maxBot = hit.bottom;
+    for (const ob of obstacles) {
+      if (!ob) continue;
+      const inSpan = ob.right > Math.min(sx, ex) - 10 && ob.left < Math.max(sx, ex) + 10;
+      if (inSpan && Math.abs(ob.cy - (sy + ey) * 0.5) < 90) {
+        minTop = Math.min(minTop, ob.top);
+        maxBot = Math.max(maxBot, ob.bottom);
+      }
+    }
+    const baseMidY = (sy + ey) * 0.5;
+    const neededUp = (minTop - 24 - 0.25 * (sy + ey)) / 0.5; // solve quadratic midpoint at t=0.5
+    const neededDown = (maxBot + 24 - 0.25 * (sy + ey)) / 0.5;
+    const safeUp = Math.max(58, neededUp);
+    // Arch upward if room exists below the topbar (y >= 58); otherwise go underneath
+    if (safeUp < baseMidY && !hitsObstacle(safeUp)) {
+      cy = safeUp;
+    } else if (!hitsObstacle(neededDown)) {
+      cy = neededDown;
+    } else {
+      cy = Math.max(60, Math.min(neededUp, cy - 48));
+    }
+  }
+
+  return { sx, sy, cx, cy, ex, ey, dist, ang: Math.atan2(ey - cy, ex - cx) * (180 / Math.PI) };
+}
+

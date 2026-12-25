@@ -1,5 +1,9 @@
 import { clamp, lerp, easeIO, easeOut } from './config.js';
 import { state } from './state.js';
+import {
+  evalB01, evalB02, evalB02b, evalB06, evalB07,
+  evalB11, evalB12, evalB16, evalB17, evalB19,
+} from './choreography.js';
 
 // ============================================================================
 // 8-ACT, 28-BEAT, 498s (08:18) BEGINNER-TO-MASTERY GUIDED FILM
@@ -19,7 +23,7 @@ const SCENES = [
       { at: 0.00, ink: '#7d5a1c', anchor: 'rocket', piece: 'p0', hl: 'straight up into the sky', text: 'Watch this rocket lift straight up into the sky, steady and calm.' },
       { at: 0.50, ink: '#8b3626', anchor: 'rocket', piece: 'true', hl: 'vanishes into thick clouds', text: 'Now it vanishes into thick clouds. Without seeing it, where do you think it is right now?' },
     ],
-    eval: (u) => ({ launchU: u < 0.14 ? 0 : Math.pow((u - 0.14) / 0.86, 1.28), arms: clamp((u - 0.10) / 0.14, 0, 1), ignited: u >= 0.08, cloudLift: 0, axesAlpha: 0, drawT: 0, strobeAlpha: 0 }),
+    eval: (u) => evalB01(u),
   },
   {
     id: 'b02', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'The Last Clear Photo', sub: 'Stopwatch at 0 s · height tape at 1 m', dot: '#1e4b85', accent: '#1e4b85', cam: 'shore',
@@ -31,11 +35,7 @@ const SCENES = [
       { at: 0.00, ink: '#1e4b85', anchor: 'rocket', piece: 'true', hl: 'one last clear photo', text: 'Before the fog hides everything, our camera catches one last clear photo.' },
       { at: 0.50, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: '0 s across, 1 m up', text: 'Start our stopwatch right here: 0 s across, 1 m up. That single clear photo is our starting clue.' },
     ],
-    eval: (u) => ({
-      launchU: lerp(0.32, 1.18, easeIO(u)), arms: 1, ignited: true, cloudLift: 0,
-      axesAlpha: easeOut((u - 0.42) / 0.42), tAxisGrow: easeOut((u - 0.58) / 0.36), focusA: clamp((u - 0.45) / 0.48, 0, 1),
-      drawT: 0, showP0: 0, strobeAlpha: 0,
-    }),
+    eval: (u) => evalB02(u),
   },
   {
     id: 'b02b', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'Reading This Picture', sub: 'How time & height meet at a dot', dot: '#7d5a1c', accent: '#7d5a1c', cam: 'shore',
@@ -47,14 +47,7 @@ const SCENES = [
       { at: 0.00, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'line up snapshots left to right', text: 'Think of this picture as a photo strip: we line up snapshots left to right as the stopwatch ticks.' },
       { at: 0.50, ink: '#1e4b85', anchor: 'rocket', piece: 'true', hl: 'amber line down, blue line left', text: 'Pick any glowing bead: follow the amber line down for the clock, and the blue line left for the height.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1,
-      cloudLift: easeIO(clamp(u / 0.45, 0, 1)),
-      showTrue: clamp((u - 0.14) / 0.25, 0, 1),
-      drawT: lerp(0.06, 1.05, easeIO(clamp((u - 0.12) / 0.72, 0, 1))),
-      strobeAlpha: clamp((u - 0.12) / 0.25, 0, 1),
-      focusA: 0.2,
-    }),
+    eval: (u) => evalB02b(u),
   },
 
   // ── ACT 2: THE SECRET OF UP CLOSE (34s) ───────────────────────────────────
@@ -125,12 +118,7 @@ const SCENES = [
       { at: 0.00, ink: '#8b3626', anchor: 'gap', piece: 'err', hl: 'far higher', text: 'Lift the clouds—and look at that huge gap! The real rocket climbed far higher than our flat guess.' },
       { at: 0.50, ink: '#7d5a1c', anchor: 'forecast', piece: 'p0', hl: 'call it P₀', text: 'We give that flat guess a short nickname: P₀ = 1. Clearly, height alone misses one big fact: it was moving!' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1,
-      showP0: 1, drawT: state.overrideT ?? lerp(0.45, 1.5, easeIO(clamp(u / 0.58, 0, 1))),
-      cloudLift: easeIO(clamp(u / 0.45, 0, 1)),
-      showTrue: clamp((u - 0.14) / 0.25, 0, 1), focusA: 0.20, gapDeg: 0,
-    }),
+    eval: (u) => evalB06(u, state.overrideT),
   },
 
   // ── ACT 4: GUESS 2 · ADD STEADY SPEED (68s) ───────────────────────────────
@@ -145,13 +133,7 @@ const SCENES = [
       { at: 0.00, ink: '#265c48', anchor: 'slopeTri', piece: 'p2', hl: '1 second across, 1 up', text: 'Look at the green corner step: for every 1 second across, the rocket rises 1 unit up—classic rise over run.' },
       { at: 0.50, ink: '#573a78', anchor: 'ptA', piece: 'p1', hl: 'like cruise control', text: 'Just like cruise control on a road trip: start height plus steady speed times time.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showP0: 0.78, showSlopeTri: clamp(u / 0.30, 0, 1),
-      showP1: clamp((u - 0.45) / 0.30, 0, 1),
-      drawT: state.overrideT ?? lerp(0.15, 0.95, easeIO(clamp((u - 0.20) / 0.65, 0, 1))),
-      showTrue: 1, gapDeg: 1,
-    }),
+    eval: (u) => evalB07(u, state.overrideT),
   },
   {
     id: 'b08', step: 4, notationStage: 2, raw: 12.8, settle: 3.2, label: 'Pivot Into a Line', sub: 'Name our steady-speed line P₁', dot: '#573a78', accent: '#573a78', cam: 'shore',
@@ -240,12 +222,7 @@ const SCENES = [
       { at: 0.00, ink: '#265c48', anchor: 'bandP2', piece: 'p2', hl: 'dial called c₂', text: 'Stack that upward t² bend on top of our line, controlled by a dial called c₂.' },
       { at: 0.50, ink: '#8b3626', anchor: 'gap', piece: 'err', hl: 'too hard!', text: 'Try the tempting guess c₂ = 1 first. Whoa—it bends too hard and shoots right above the real rocket!' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showP1: 0.85, showP2: 1, ribbonP2: clamp(u / 0.40, 0, 1),
-      drawT: 1.5, c2: state.overrideC2 ?? lerp(0.0, 1.0, easeIO(clamp((u - 0.14) / 0.56, 0, 1))),
-      showTrue: 1, gapDeg: 2, plate: null, plateAlpha: 0,
-    }),
+    eval: (u) => evalB11(u, state.overrideC2),
   },
   {
     id: 'b12', step: 5, notationStage: 2, raw: 14.4, settle: 3.6, label: 'The Seesaw Clue', sub: 'How speed changes as you turn c₂', dot: '#265c48', accent: '#265c48', cam: 'plates',
@@ -262,12 +239,7 @@ const SCENES = [
       { at: 0.00, ink: '#265c48', anchor: 'inset', piece: 'p2', hl: 'Speed Line panel', text: 'Peek at the Speed Line panel top-right: notice it stays pinned at the start like a seesaw.' },
       { at: 0.50, ink: '#7d5a1c', anchor: 'forecast', piece: 'p2', hl: 'tilts twice as fast', text: 'When c₂ = 1, the speed line tilts twice as fast—that is why it overshot! We need a smaller dial.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showP1: 0.80, showP2: 1, ribbonP2: 0.90, drawT: 1.5,
-      c2: state.overrideC2 ?? lerp(1.0, 0.28, 0.5 - 0.5 * Math.cos(u * Math.PI * 1.4)),
-      showTrue: 1, gapDeg: 2, plate: 'deriv', plateAlpha: 1,
-    }),
+    eval: (u) => evalB12(u, state.overrideC2),
   },
   {
     id: 'b13', step: 5, notationStage: 2, raw: 14.4, settle: 3.6, label: 'Half a Rectangle', sub: 'Why the secret number is ½', dot: '#265c48', accent: '#265c48', cam: 'plates',
@@ -336,13 +308,7 @@ const SCENES = [
       { at: 0.00, ink: '#8b3626', anchor: 'inset', piece: 'err', hl: '1/3 overshoots', text: 'You might expect c₃ = 1/3 next. Try it—and watch 1/3 overshoot above the real rocket!' },
       { at: 0.48, ink: '#1a5663', anchor: 'forecast', piece: 'p3', hl: '3 × 2 × 1 = 6', text: 'Each round peels off the exponent: 3, then 2, then 1. That is 3 × 2 × 1 = 6, written 3! — so c₃ = 1/6!' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showP2: 0.85, showP3: 1, ribbonP3: 0.92, drawT: 1.5, c2: 0.5,
-      c3: state.overrideC3 ?? (u < 0.44 ? 0.333 : lerp(0.333, 1 / 6, easeIO((u - 0.44) / 0.34))),
-      showTrue: 1, gapDeg: 3, plate: 'd2', plateAlpha: 1,
-      flashCurve: u > 0.78 && u < 0.98 ? 'p3' : null, flashU: clamp((u - 0.78) / 0.20, 0, 1),
-    }),
+    eval: (u) => evalB16(u, state.overrideC3),
   },
   {
     id: 'b17', step: 6, notationStage: 3, raw: 14.4, settle: 3.6, label: 'Drop & Restore', sub: 'Feel how each piece carries its share', dot: '#1a5663', accent: '#1a5663', cam: 'shore',
@@ -354,12 +320,7 @@ const SCENES = [
       { at: 0.00, ink: '#8b3626', anchor: 'gap', piece: 'err', hl: 'falls back down', text: 'Switch off that cubic piece and watch the forecast fall back down to 3.625.' },
       { at: 0.50, ink: '#1a5663', anchor: 'forecast', piece: 'p3', hl: '÷ 3! = 6', text: 'Put ÷ 3! = 6 right back in. Every power carries its own factorial to stay honest at point A.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showP1: 0.45, showP2: 0.85, showP3: 1, ribbonP3: u > 0.46 ? 0.88 : 0.08,
-      drawT: 1.5, c2: 0.5, c3: u < 0.35 ? 0.0 : u < 0.62 ? lerp(0.0, 1 / 6, easeIO((u - 0.35) / 0.27)) : 1 / 6,
-      showTrue: 1, gapDeg: 3,
-    }),
+    eval: (u) => evalB17(u),
   },
   {
     id: 'b18', step: 6, notationStage: 4, raw: 16.0, settle: 4.0, label: 'The Full Recipe', sub: 'You just built Taylor’s formula by hand', dot: '#1e4b85', accent: '#1e4b85', cam: 'shore',
@@ -391,12 +352,7 @@ const SCENES = [
       { at: 0.00, ink: '#c4642f', anchor: 'inset', piece: 'err', hl: 'amber Error Band', text: 'Watch the amber Error Band hug our rocket as we stack more terms from 0 to 7.' },
       { at: 0.50, ink: '#265c48', anchor: 'gap', piece: 'p2', hl: 'under 0.001', text: 'By term 7, the miss drops under 0.001—even your phone calculator uses simple sums just like this!' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showGhosts: true, ghostN: state.overrideDegN ?? Math.min(7, Math.floor(u * 8)),
-      showP1: 0.32, showP2: 0.42, showP3: 0.62, drawT: 1.5, c2: 0.5, c3: 1 / 6,
-      showTrue: 1, gapDeg: state.overrideDegN ?? Math.min(7, Math.floor(u * 8)), plate: 'rem', plateAlpha: 1,
-    }),
+    eval: (u) => evalB19(u, state.overrideDegN),
   },
 
   // ── ACT 7: BEYOND ROCKETS · REAL WAVES (72s) ──────────────────────────────

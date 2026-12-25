@@ -40,24 +40,24 @@ export function formatAnchorSpec(stage, { compact = false } = {}) {
   if (stage === 1) {
     return {
       kind: 'html',
-      raw: '<span style="color:#141c24;font-weight:600">Start photo</span> · <span style="color:#7d5a1c;font-weight:600">0 s →</span> <span style="color:#1e4b85;font-weight:600">1 m ↑</span>',
-      ox: 108,
-      oy: -30,
+      raw: '<span class="lc-k">Start photo</span><span class="lc-sep"></span><span class="lc-v"><span style="color:#7d5a1c">0 s →</span><span class="lc-gap"></span><span style="color:#1e4b85">1 m ↑</span></span>',
+      ox: -40,
+      oy: 28,
     };
   }
   if (stage === 2 && !compact) {
     return {
       kind: 'html',
-      raw: '<span style="color:#7d5a1c;font-weight:600">A</span> (0 s →, 1 m ↑)',
-      ox: 102,
-      oy: -28,
+      raw: '<span class="lc-k" style="color:#7d5a1c">A</span><span class="lc-sep"></span><span class="lc-v">0 s →<span class="lc-gap"></span>1 m ↑</span>',
+      ox: -40,
+      oy: 28,
     };
   }
   return {
     kind: 'tex',
     raw: '\\textcolor{#7d5a1c}{A}(0,\\,1)',
-    ox: compact ? -74 : 74,
-    oy: compact ? -40 : -26,
+    ox: compact ? -38 : 38,
+    oy: compact ? -28 : 24,
   };
 }
 
@@ -65,21 +65,21 @@ export function formatAxisSpec(stage, which) {
   if (stage <= 0) return null;
   if (which === 'h') {
     return stage <= 1
-      ? { kind: 'html', raw: '<span style="color:#1e4b85;font-weight:600">↑</span> height (m)' }
+      ? { kind: 'html', raw: '<span style="color:#1e4b85">↑</span> height (m)' }
       : { kind: 'tex', raw: 'h\\;\\text{(height)}' };
   }
   return stage <= 1
-    ? { kind: 'html', raw: 'time (s) <span style="color:#7d5a1c;font-weight:600">→</span>' }
+    ? { kind: 'html', raw: 'time (s) <span style="color:#7d5a1c">→</span>' }
     : { kind: 'tex', raw: 't\\;\\text{(s)}' };
 }
 
 export function formatRocketTipSpec(stage, yVal) {
   const num = Number(yVal).toFixed(stage >= 4 ? 3 : 2);
   if (stage <= 1) {
-    return { kind: 'html', raw: `<span style="color:#1e4b85;font-weight:600">Actual rocket</span> = ${num} m` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:#1e4b85">Actual rocket</span><span class="lc-sep"></span><span class="lc-v">${num} m</span>` };
   }
   if (stage <= 3) {
-    return { kind: 'html', raw: `<span style="color:#1e4b85;font-weight:600">Real path</span> = ${num}` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:#1e4b85">Real path</span><span class="lc-sep"></span><span class="lc-v">${num}</span>` };
   }
   return { kind: 'tex', raw: `\\textcolor{#1e4b85}{e^{t}} = ${num}` };
 }
@@ -88,15 +88,15 @@ export function formatForecastTipSpec(stage, deg, tTip, yVal, hexCol) {
   const d = Math.max(0, Math.min(3, deg));
   const num = Number(yVal).toFixed(2);
   if (stage <= 1) {
-    return { kind: 'html', raw: `<span style="color:${hexCol};font-weight:600">${getCurveWordName(d)}</span> = ${num} m` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:${hexCol}">${getCurveWordName(d)}</span><span class="lc-sep"></span><span class="lc-v">${num} m</span>` };
   }
   if (stage === 2) {
     const names = ['Flat P₀', 'Line P₁', 'Curve P₂', 'Twist P₃'];
-    return { kind: 'html', raw: `<span style="color:${hexCol};font-weight:600">${names[d]}</span> = ${num}` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:${hexCol}">${names[d]}</span><span class="lc-sep"></span><span class="lc-v">${num}</span>` };
   }
   return {
     kind: 'tex',
-    raw: `\\text{Forecast }\\textcolor{${hexCol}}{P_{${d}}(${Number(tTip).toFixed(2)})} = ${num}`,
+    raw: `\\textcolor{${hexCol}}{P_{${d}}(${Number(tTip).toFixed(2)})} = ${num}`,
   };
 }
 
@@ -104,10 +104,10 @@ export function formatAllTipSpec(stage, deg, yVal, hexCol) {
   const d = Math.max(0, Math.min(3, deg));
   const num = Number(yVal).toFixed(stage >= 4 ? 3 : 2);
   if (stage <= 1) {
-    return { kind: 'html', raw: `<span style="color:${hexCol};font-weight:600">${getCurveWordName(d)}</span> = ${num} m` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:${hexCol}">${getCurveWordName(d)}</span><span class="lc-sep"></span><span class="lc-v">${num} m</span>` };
   }
   if (stage <= 2) {
-    return { kind: 'html', raw: `<span style="color:${hexCol};font-weight:600">${getCurveShortName(stage, d)}</span> = ${num}` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:${hexCol}">${getCurveShortName(stage, d)}</span><span class="lc-sep"></span><span class="lc-v">${num}</span>` };
   }
   return { kind: 'tex', raw: `\\textcolor{${hexCol}}{P_{${d}}} = ${num}` };
 }
@@ -115,7 +115,7 @@ export function formatAllTipSpec(stage, deg, yVal, hexCol) {
 export function formatGapSpec(stage, delta) {
   const num = Number(delta).toFixed(stage >= 3 ? 3 : 2);
   if (stage <= 2) {
-    return { kind: 'html', raw: `<span style="color:#8b3626;font-weight:600">Miss</span> = ${num}${stage <= 1 ? ' m' : ''}` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:#8b3626">Miss</span><span class="lc-sep"></span><span class="lc-v">${num}${stage <= 1 ? ' m' : ''}</span>` };
   }
   return { kind: 'tex', raw: `\\textcolor{#8b3626}{\\Delta} = ${num}` };
 }
@@ -135,7 +135,7 @@ export function formatSlopeLabels(stage) {
 
 export function formatErrorBandSpec(stage, bStr) {
   if (stage <= 1) {
-    return { kind: 'html', raw: `<span style="color:#b05421;font-weight:600">max miss</span> ≤ ${bStr} m` };
+    return { kind: 'html', raw: `<span class="lc-k" style="color:#b05421">Max miss</span><span class="lc-sep"></span><span class="lc-v">≤ ${bStr} m</span>` };
   }
   return { kind: 'tex', raw: `\\textcolor{#b05421}{\\text{error band }\\le ${bStr}}` };
 }

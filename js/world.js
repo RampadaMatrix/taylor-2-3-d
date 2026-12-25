@@ -114,12 +114,12 @@ function handleResize() {
   if (bloomPass) bloomPass.resolution.set(w, h);
 }
 
-// Balanced 3-Point Outdoor Daylight Rig + Dynamic Flickering Ignition PointLight
-const hemiLight = new THREE.HemisphereLight(0xd4e6f8, 0x5c6055, 1.15);
+// Balanced 3-Point Coastal Daylight Rig + Dynamic Flickering Ignition PointLight
+const hemiLight = new THREE.HemisphereLight(0xc8e0f5, 0x464e44, 1.12);
 scene.add(hemiLight);
 
 const SUN_DIR = new THREE.Vector3(34, 38, 42).normalize();
-const keyLight = new THREE.DirectionalLight(0xfff0d6, 1.85);
+const keyLight = new THREE.DirectionalLight(0xffeacc, 1.88);
 keyLight.position.set(PAD_X + 34, 38, PAD_Z + 42);
 keyLight.target.position.set(PAD_X, 3.5, PAD_Z);
 keyLight.castShadow = !isSoftwareGl;
@@ -134,7 +134,7 @@ keyLight.shadow.bias = -0.00045;
 keyLight.shadow.normalBias = 0.035;
 scene.add(keyLight, keyLight.target);
 
-const rimLight = new THREE.DirectionalLight(0x93bfee, 0.55);
+const rimLight = new THREE.DirectionalLight(0x8bb8e6, 0.62);
 rimLight.position.set(PAD_X - 30, 26, PAD_Z - 36);
 scene.add(rimLight);
 
@@ -157,29 +157,28 @@ const skyMat = new THREE.ShaderMaterial({
     void main(){
       float h = clamp(vDir.y, 0.0, 1.0);
 
-      // Pure coastal daylight / overcast sky (uSpace = 0)
-      vec3 dayHor = vec3(0.81, 0.87, 0.91);
-      vec3 dayMid = vec3(0.51, 0.68, 0.84);
-      vec3 dayTop = vec3(0.30, 0.49, 0.72);
-      vec3 day = mix(dayHor, dayMid, smoothstep(0.0, 0.24, h));
-      day = mix(day, dayTop, smoothstep(0.20, 0.76, h));
+      // Calm coastal daylight sky (uSpace = 0)
+      vec3 dayHor = vec3(0.79, 0.85, 0.89);
+      vec3 dayMid = vec3(0.46, 0.63, 0.80);
+      vec3 dayTop = vec3(0.24, 0.41, 0.64);
+      vec3 day = mix(dayHor, dayMid, smoothstep(0.0, 0.22, h));
+      day = mix(day, dayTop, smoothstep(0.18, 0.72, h));
 
       float sunDot = max(0.0, dot(normalize(vDir), normalize(uSunDir)));
-      float mie = pow(sunDot, 10.0) * 0.18 + pow(sunDot, 220.0) * 0.56;
-      day += vec3(1.0, 0.93, 0.80) * mie;
+      float mie = pow(sunDot, 8.0) * 0.16 + pow(sunDot, 220.0) * 0.50;
+      day += vec3(1.0, 0.92, 0.78) * mie;
 
-      // Consistent orbital Rayleigh limb & calm deep space (uSpace = 1)
-      vec3 orbHor   = vec3(0.24, 0.40, 0.58);
-      vec3 orbLimb  = vec3(0.38, 0.63, 0.88);
-      vec3 orbStrat = vec3(0.095, 0.175, 0.305);
-      vec3 orbDeep  = vec3(0.036, 0.062, 0.118);
-      vec3 orb = mix(orbHor, orbLimb, smoothstep(0.0, 0.055, h));
-      orb = mix(orb, orbStrat, smoothstep(0.055, 0.175, h));
-      orb = mix(orb, orbDeep, smoothstep(0.165, 0.34, h));
-      // Subtle continuous planetary airglow hugging the horizon band
-      float limbBand = exp(-pow((h - 0.062) / 0.036, 2.0));
-      orb += vec3(0.22, 0.48, 0.78) * limbBand * 0.26;
-      orb += vec3(1.0, 0.94, 0.82) * pow(sunDot, 260.0) * 0.22;
+      // Observatory deep twilight sky & low subtle planetary limb (zero neon stripe behind curves!)
+      vec3 orbHor   = vec3(0.135, 0.215, 0.315);
+      vec3 orbLimb  = vec3(0.155, 0.265, 0.415);
+      vec3 orbStrat = vec3(0.052, 0.095, 0.172);
+      vec3 orbDeep  = vec3(0.022, 0.038, 0.078);
+      vec3 orb = mix(orbHor, orbLimb, smoothstep(0.0, 0.032, h));
+      orb = mix(orb, orbStrat, smoothstep(0.032, 0.125, h));
+      orb = mix(orb, orbDeep, smoothstep(0.11, 0.30, h));
+      float limbBand = exp(-pow((h - 0.026) / 0.024, 2.0));
+      orb += vec3(0.10, 0.22, 0.38) * limbBand * 0.24;
+      orb += vec3(1.0, 0.93, 0.80) * pow(sunDot, 280.0) * 0.18;
 
       vec3 c = mix(day, orb, uSpace);
       gl_FragColor = vec4(c, 1.0);
@@ -223,7 +222,7 @@ const starMat = new THREE.ShaderMaterial({
       vec2 p = gl_PointCoord - 0.5;
       float d = length(p);
       float disc = smoothstep(0.5, 0.08, d);
-      float limbFade = smoothstep(0.11, 0.26, vElev);
+      float limbFade = smoothstep(0.06, 0.19, vElev);
       float a = disc * limbFade * vTwinkle * uOpacity;
       if (a < 0.01) discard;
       gl_FragColor = vec4(vCol, a);
@@ -285,62 +284,64 @@ const waterMat = new THREE.ShaderMaterial({
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
     float noise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y); }
     void main(){
-      vec2 p = vWp.xz * vec2(0.18, 0.42);
-      float n1 = noise(p + vec2(uTime*0.20, uTime*0.10));
-      float n2 = noise(p*2.8 - vec2(uTime*0.28,-uTime*0.13));
-      float n3 = noise(p*6.2 + vec2(-uTime*0.16, uTime*0.24));
-      float n4 = noise(p*12.0 + vec2(uTime*0.11, -uTime*0.18));
-      float r = n1*0.44 + n2*0.28 + n3*0.18 + n4*0.10;
+      // Fine multi-directional coastal capillary ripples (zero wide white banding!)
+      vec2 p = vWp.xz * vec2(0.28, 0.58);
+      float n1 = noise(p + vec2(uTime*0.18, uTime*0.09));
+      float n2 = noise(p*2.6 - vec2(uTime*0.24,-uTime*0.11));
+      float n3 = noise(p*5.8 + vec2(-uTime*0.15, uTime*0.21));
+      float n4 = noise(p*11.5 + vec2(uTime*0.10, -uTime*0.16));
+      float r = n1*0.36 + n2*0.30 + n3*0.22 + n4*0.12;
 
-      // Perturbed normal with acoustic ignition shockwave rings
+      // Perturbed normal with subtle acoustic ignition shockwave rings
       vec2 toPad = vWp.xz - uPadXZ;
       float dPad = length(toPad);
       float ring = sin(dPad * 1.65 - uTime * 8.2) * exp(-dPad * 0.05) * uIgnition;
-      vec2 grad = vec2((n2 - 0.5) * 0.16 + (n3 - 0.5) * 0.09 + (n4 - 0.5) * 0.05,
-                       (n1 - 0.5) * 0.20 + (n3 - 0.5) * 0.06)
-                + normalize(toPad + 0.001) * ring * 0.18;
+      vec2 grad = vec2((n2 - 0.5) * 0.12 + (n3 - 0.5) * 0.08 + (n4 - 0.5) * 0.05,
+                       (n1 - 0.5) * 0.15 + (n3 - 0.5) * 0.06)
+                + normalize(toPad + 0.001) * ring * 0.16;
       vec3 N = normalize(vec3(grad.x, 1.0, grad.y));
       vec3 V = normalize(cameraPosition - vWp);
 
       float ndv = max(0.0, dot(N, V));
-      float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 3.8);
+      float fresnel = 0.05 + 0.95 * pow(1.0 - ndv, 3.6);
 
-      vec3 deepWater = mix(vec3(0.08, 0.20, 0.30), vec3(0.038, 0.088, 0.155), uSpace * 0.65);
-      vec3 shallowTeal = mix(vec3(0.18, 0.36, 0.44), vec3(0.10, 0.22, 0.32), uSpace * 0.55);
-      vec3 skyReflDay = vec3(0.81, 0.87, 0.91);
-      vec3 skyReflSpace = vec3(0.24, 0.40, 0.58);
+      vec3 deepWater = mix(vec3(0.075, 0.175, 0.255), vec3(0.025, 0.056, 0.102), uSpace * 0.72);
+      vec3 shallowTeal = mix(vec3(0.145, 0.285, 0.345), vec3(0.065, 0.135, 0.205), uSpace * 0.62);
+      vec3 skyReflDay = vec3(0.75, 0.82, 0.87);
+      vec3 skyReflSpace = vec3(0.135, 0.215, 0.315);
       vec3 skyRefl = mix(skyReflDay, skyReflSpace, uSpace);
 
       // Subtle shallow-water gradient toward shoreline beach
       float shoreDist = max(0.0, vWp.z - uPadXZ.y);
-      float shallow = exp(-shoreDist * 0.09);
-      vec3 body = mix(deepWater, shallowTeal, r * 0.38 + shallow * 0.42);
-      vec3 c = mix(body, skyRefl, clamp(fresnel * 0.82, 0.10, 0.86));
+      float shallow = exp(-shoreDist * 0.12);
+      vec3 body = mix(deepWater, shallowTeal, r * 0.26 + shallow * 0.36);
+      vec3 c = mix(body, skyRefl, clamp(fresnel * 0.64, 0.08, 0.72));
 
       // Subtle gantry/pad reflection column on calm lagoon
-      float padShadow = exp(-pow((vWp.x - uPadXZ.x) / 7.5, 2.0)) * exp(-shoreDist * 0.06) * 0.26;
+      float padShadow = exp(-pow((vWp.x - uPadXZ.x) / 8.0, 2.0)) * exp(-shoreDist * 0.07) * 0.24;
       c *= (1.0 - padShadow * (1.0 - uPlumePower * 0.5));
 
       // Crisp dual-lobe directional sun specular glint
       vec3 H = normalize(normalize(uSunDir) + V);
-      float spec = pow(max(0.0, dot(N, H)), 240.0) * 1.15 + pow(max(0.0, dot(N, H)), 28.0) * 0.15;
-      c += vec3(1.0, 0.94, 0.82) * spec * (1.0 - uSpace * 0.38);
+      float spec = pow(max(0.0, dot(N, H)), 260.0) * 1.1 + pow(max(0.0, dot(N, H)), 34.0) * 0.12;
+      c += vec3(1.0, 0.93, 0.80) * spec * (1.0 - uSpace * 0.45);
 
       // Flickering warm exhaust shimmer across the water during ignition
       float pFalloff = exp(-pow((vWp.x - uPadXZ.x) / 14.0, 2.0)) * exp(-shoreDist / 42.0);
       float shimmer = 0.60 + 0.40 * sin(vWp.z * 0.95 - uTime * 9.5 + n2 * 6.5);
       c += vec3(1.0, 0.58, 0.22) * pFalloff * shimmer * uPlumePower * 0.55;
 
-      // Delicate lapping surf foam along the beach edge
-      float foamNoise = n2 * 0.6 + n3 * 0.4;
-      float foamLine = smoothstep(5.2, 2.2, shoreDist + sin(vWp.x * 0.18 + uTime * 1.2) * 0.65);
-      float foamCrest = smoothstep(0.46, 0.72, foamNoise) * foamLine;
-      c = mix(c, mix(vec3(0.86, 0.90, 0.93), vec3(0.54, 0.64, 0.74), uSpace * 0.55), foamCrest * 0.65 + smoothstep(3.0, 1.4, shoreDist) * 0.22);
+      // Delicate lacy surf ribbon tucked strictly at the shoreline edge
+      float shoreWave = sin(vWp.x * 0.22 + uTime * 1.15) * 0.35 + (n3 - 0.5) * 0.9;
+      float edgeBand = exp(-pow((shoreDist - 3.6 + shoreWave) / 0.85, 2.0));
+      float lace = smoothstep(0.40, 0.78, n2 * 0.45 + n4 * 0.55) * edgeBand;
+      vec3 foamCol = mix(vec3(0.84, 0.88, 0.91), vec3(0.32, 0.44, 0.56), uSpace * 0.72);
+      c = mix(c, foamCol, lace * 0.48);
 
-      // Horizon distance fog match (matches skyMat orbHor/dayHor!)
+      // Horizon distance fog match (matches skyMat dayHor/orbHor!)
       float camDist = length(cameraPosition - vWp);
       float fogAmt = 1.0 - exp(-pow(camDist * mix(0.0029, 0.00055, uSpace), 2.0));
-      vec3 fogCol = mix(vec3(0.81, 0.87, 0.91), vec3(0.24, 0.40, 0.58), uSpace);
+      vec3 fogCol = mix(vec3(0.79, 0.85, 0.89), vec3(0.135, 0.215, 0.315), uSpace);
       c = mix(c, fogCol, clamp(fogAmt, 0.0, 0.92));
 
       gl_FragColor = vec4(c, 1.0);
@@ -355,6 +356,7 @@ scene.add(water);
 // Sculpted Coastal Barrier-Island Terrain (strictly flattened under PAD_X/PAD_Z so apron NEVER clips!)
 const shore = new THREE.Group();
 const terrainBumpTex = makeTerrainDetailTex(maxAniso);
+const ridgeMats = [];
 {
   const segX = 160, segZ = 34;
   const tGeo = new THREE.PlaneGeometry(460, 92, segX, segZ);
@@ -407,108 +409,159 @@ const terrainBumpTex = makeTerrainDetailTex(maxAniso);
   terrainMesh.receiveShadow = true;
   shore.add(terrainMesh);
 
-  // Layered distant coastal headland silhouettes fading into horizon haze (breaks ruler-flat horizon!)
-  const ridgeGeo = new THREE.PlaneGeometry(520, 18, 96, 2);
-  const rPos = ridgeGeo.attributes.position;
-  for (let i = 0; i < rPos.count; i++) {
-    const x = rPos.getX(i), y = rPos.getY(i);
-    if (y > 0) {
-      const peak = (Math.sin(x * 0.022 + 1.2) * 0.5 + 0.5) * 6.5
-                 + (Math.sin(x * 0.065 - 0.4) * 0.5 + 0.5) * 2.8
-                 + (Math.cos(x * 0.14) * 0.5 + 0.5) * 1.1;
-      rPos.setY(i, peak - 2.5);
-    } else rPos.setY(i, -6);
+  // Layered atmospheric coastal headland ridges (aerial perspective gradient — zero flat gray ribbon!)
+  function addHeadlandRidge(zOff, baseY, ampA, ampB, phase, colLow, colHigh) {
+    const ridgeGeo = new THREE.PlaneGeometry(540, 22, 110, 4);
+    const rPos = ridgeGeo.attributes.position;
+    const rCol = new Float32Array(rPos.count * 3);
+    const cL = new THREE.Color(colLow), cH = new THREE.Color(colHigh), ct = new THREE.Color();
+    for (let i = 0; i < rPos.count; i++) {
+      const x = rPos.getX(i), y = rPos.getY(i);
+      const frac = clamp((y + 11) / 22, 0, 1);
+      const peak = (Math.sin(x * 0.020 + phase) * 0.5 + 0.5) * ampA
+                 + (Math.sin(x * 0.058 - phase * 0.7) * 0.5 + 0.5) * ampB
+                 + (Math.cos(x * 0.13 + phase) * 0.5 + 0.5) * 0.95;
+      rPos.setY(i, lerp(-7, peak - 2.2, frac));
+      ct.lerpColors(cL, cH, Math.pow(frac, 0.78));
+      rCol[i * 3] = ct.r; rCol[i * 3 + 1] = ct.g; rCol[i * 3 + 2] = ct.b;
+    }
+    ridgeGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
+    ridgeGeo.computeVertexNormals();
+    const rMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.98, metalness: 0.0, envMapIntensity: 0.06,
+    });
+    const ridge = new THREE.Mesh(ridgeGeo, rMat);
+    ridge.position.set(0, baseY, PAD_Z + zOff);
+    shore.add(ridge);
+    ridgeMats.push(rMat);
   }
-  ridgeGeo.computeVertexNormals();
-  const ridgeMat = new THREE.MeshStandardMaterial({
-    color: 0x485b64, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.15,
-  });
-  const ridge = new THREE.Mesh(ridgeGeo, ridgeMat);
-  ridge.position.set(0, 4.0, PAD_Z - 76);
-  shore.add(ridge);
+  addHeadlandRidge(-68, 3.6, 5.4, 2.2, 1.4, 0x2c3c3a, 0x3b4e54);
+  addHeadlandRidge(-92, 5.2, 8.2, 3.2, 3.7, 0x455864, 0x5c7280);
 
-  // Dense Grounded 3-Tier Coastal Pines (deep evergreen shades, envMapIntensity damped!)
+  // Architectural 4-Tier Organic Coastal Pines (subtle bough notches, lean & boreal spruce hues)
+  function sculptBoughGeo(r, h, segs, notchAmp, seedOff) {
+    const geo = new THREE.ConeGeometry(r, h, segs, 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      const rad = Math.hypot(vx, vz);
+      if (rad > 0.02) {
+        const ang = Math.atan2(vz, vx);
+        const mod = 1.0 + Math.sin(ang * 3 + seedOff) * notchAmp + Math.cos(ang * 5 - seedOff * 1.4) * notchAmp * 0.55;
+        pos.setX(i, vx * mod);
+        pos.setZ(i, vz * mod);
+        // Subtle downward coastal bough droop on skirt vertices
+        if (vy < -h * 0.25) pos.setY(i, vy - Math.abs(Math.sin(ang * 3 + seedOff)) * 0.14);
+      }
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   const treeList = [];
   let tSeed = 4219;
   const trand = () => { tSeed = (tSeed * 16807) % 2147483647; return (tSeed - 1) / 2147483646; };
-  for (let x = -180; x <= 180; x += 3.1) {
+  for (let x = -180; x <= 180; x += 2.85) {
     for (let row = 0; row < 4; row++) {
-      const z = PAD_Z - 2.6 - row * 4.2 - trand() * 2.8;
+      const z = PAD_Z - 2.6 - row * 4.0 - trand() * 2.8;
       // Keep engineered pad clearing & cryo tank yard unobstructed
-      if (Math.abs(x - PAD_X) < 11.2 && z > PAD_Z - 11.8) continue;
-      if (x > PAD_X - 18 && x < PAD_X - 7 && z > PAD_Z - 10.5) continue;
-      if (row > 0 && trand() < 0.18) continue;
-      const gx = x + (trand() - 0.5) * 2.2;
+      if (Math.abs(x - PAD_X) < 11.4 && z > PAD_Z - 11.8) continue;
+      if (x > PAD_X - 18.2 && x < PAD_X - 7 && z > PAD_Z - 10.6) continue;
+      if (row > 0 && trand() < 0.16) continue;
+      const gx = x + (trand() - 0.5) * 2.1;
       const gy = terrainHeightAt(gx, z, PAD_X, PAD_Z);
-      if (gy < 0.05) continue;
-      treeList.push({ x: gx, y: gy, z, s: 0.78 + trand() * 0.78, h: trand(), rot: trand() * Math.PI * 2 });
+      if (gy < 0.04) continue;
+      treeList.push({
+        x: gx, y: gy, z,
+        s: 0.72 + trand() * 0.88,
+        sy: 0.88 + trand() * 0.36,
+        h: trand(),
+        rot: trand() * Math.PI * 2,
+        leanX: (trand() - 0.5) * 0.08,
+        leanZ: (trand() - 0.5) * 0.08,
+      });
     }
   }
   const nTrees = treeList.length;
-  const trunkGeo = new THREE.CylinderGeometry(0.09, 0.15, 1.5, 6);
-  const c1Geo = new THREE.ConeGeometry(1.05, 1.85, 8);
-  const c2Geo = new THREE.ConeGeometry(0.82, 1.75, 8);
-  const c3Geo = new THREE.ConeGeometry(0.55, 1.45, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.96, envMapIntensity: 0.12 });
-  const needleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.10 });
+  const trunkGeo = new THREE.CylinderGeometry(0.06, 0.13, 1.75, 6);
+  const c1Geo = sculptBoughGeo(1.06, 1.42, 7, 0.16, 0.4);
+  const c2Geo = sculptBoughGeo(0.86, 1.38, 7, 0.15, 1.7);
+  const c3Geo = sculptBoughGeo(0.64, 1.28, 7, 0.14, 2.9);
+  const c4Geo = sculptBoughGeo(0.40, 1.15, 6, 0.11, 4.1);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x33261d, roughness: 0.96, envMapIntensity: 0.08 });
+  const needleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.08, flatShading: true });
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, nTrees);
   const tier1 = new THREE.InstancedMesh(c1Geo, needleMat, nTrees);
   const tier2 = new THREE.InstancedMesh(c2Geo, needleMat, nTrees);
   const tier3 = new THREE.InstancedMesh(c3Geo, needleMat, nTrees);
+  const tier4 = new THREE.InstancedMesh(c4Geo, needleMat, nTrees);
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
 
   treeList.forEach((p, i) => {
-    dummy.rotation.set(0, p.rot, 0);
-    dummy.scale.setScalar(p.s);
-    dummy.position.set(p.x, p.y + 0.65 * p.s, p.z);
+    dummy.rotation.set(p.leanX, p.rot, p.leanZ);
+    dummy.scale.set(p.s, p.s * p.sy, p.s);
+    dummy.position.set(p.x, p.y + 0.72 * p.s * p.sy, p.z);
     dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(p.x, p.y + 1.55 * p.s, p.z);
+    dummy.position.set(p.x, p.y + 1.48 * p.s * p.sy, p.z);
     dummy.updateMatrix(); tier1.setMatrixAt(i, dummy.matrix);
 
-    dummy.rotation.set(0, p.rot + 0.45, 0);
-    dummy.position.set(p.x, p.y + 2.45 * p.s, p.z);
+    dummy.rotation.set(p.leanX, p.rot + 0.55, p.leanZ);
+    dummy.position.set(p.x, p.y + 2.22 * p.s * p.sy, p.z);
     dummy.updateMatrix(); tier2.setMatrixAt(i, dummy.matrix);
 
-    dummy.rotation.set(0, p.rot + 0.95, 0);
-    dummy.position.set(p.x, p.y + 3.25 * p.s, p.z);
+    dummy.rotation.set(p.leanX, p.rot + 1.15, p.leanZ);
+    dummy.position.set(p.x, p.y + 2.92 * p.s * p.sy, p.z);
     dummy.updateMatrix(); tier3.setMatrixAt(i, dummy.matrix);
 
-    // Explicit SRGBColorSpace so coastal evergreens render rich & dark (not linear pastel mint!)
-    cTmp.setHSL(0.34 + p.h * 0.04, 0.34, 0.14 + p.h * 0.05, THREE.SRGBColorSpace);
+    dummy.rotation.set(p.leanX, p.rot + 1.85, p.leanZ);
+    dummy.position.set(p.x, p.y + 3.55 * p.s * p.sy, p.z);
+    dummy.updateMatrix(); tier4.setMatrixAt(i, dummy.matrix);
+
+    // Muted coastal boreal spruce / cypress palette with vertical crown light gradient
+    const hue = 0.36 + (p.h - 0.5) * 0.085;
+    const sat = 0.24 + p.h * 0.10;
+    cTmp.setHSL(hue, sat, 0.12 + p.h * 0.04, THREE.SRGBColorSpace);
     tier1.setColorAt(i, cTmp);
-    cTmp.setHSL(0.345 + p.h * 0.04, 0.36, 0.18 + p.h * 0.055, THREE.SRGBColorSpace);
+    cTmp.setHSL(hue + 0.005, sat + 0.02, 0.155 + p.h * 0.045, THREE.SRGBColorSpace);
     tier2.setColorAt(i, cTmp);
-    cTmp.setHSL(0.35 + p.h * 0.04, 0.38, 0.23 + p.h * 0.06, THREE.SRGBColorSpace);
+    cTmp.setHSL(hue + 0.01, sat + 0.03, 0.195 + p.h * 0.05, THREE.SRGBColorSpace);
     tier3.setColorAt(i, cTmp);
+    cTmp.setHSL(hue + 0.012, sat + 0.03, 0.235 + p.h * 0.055, THREE.SRGBColorSpace);
+    tier4.setColorAt(i, cTmp);
   });
-  [trunks, tier1, tier2, tier3].forEach((m) => {
+  [trunks, tier1, tier2, tier3, tier4].forEach((m) => {
     m.computeBoundingSphere();
     m.receiveShadow = true;
     shore.add(m);
   });
 
-  // Coastal Scrub Bushes hugging dune toe
-  const bushGeo = new THREE.DodecahedronGeometry(0.55, 1);
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, envMapIntensity: 0.10 });
+  // Low organic coastal dune scrub & sea-grass tufts tucked along the vegetation line
+  const bushGeo = new THREE.DodecahedronGeometry(0.48, 0);
+  const bPos = bushGeo.attributes.position;
+  for (let i = 0; i < bPos.count; i++) {
+    if (bPos.getY(i) < -0.15) bPos.setY(i, -0.18);
+  }
+  bushGeo.computeVertexNormals();
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, envMapIntensity: 0.07, flatShading: true });
   const bushList = [];
-  for (let x = -95; x <= 95; x += 2.6) {
-    if (Math.abs(x - PAD_X) < 9.2) continue;
-    if (trand() < 0.35) continue;
-    const z = PAD_Z + 0.2 - trand() * 3.4;
+  for (let x = -95; x <= 95; x += 2.2) {
+    if (Math.abs(x - PAD_X) < 9.5) continue;
+    if (trand() < 0.28) continue;
+    const z = PAD_Z - 1.2 - trand() * 3.6;
     const y = terrainHeightAt(x, z, PAD_X, PAD_Z);
-    bushList.push({ x, y, z, sx: 0.9 + trand() * 1.1, sy: 0.45 + trand() * 0.45, h: trand() });
+    bushList.push({ x: x + (trand() - 0.5) * 0.8, y, z, sx: 0.65 + trand() * 0.95, sy: 0.28 + trand() * 0.34, h: trand() });
   }
   const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushList.length);
   bushList.forEach((b, i) => {
-    dummy.position.set(b.x, b.y + b.sy * 0.22, b.z);
-    dummy.scale.set(b.sx, b.sy, b.sx * 0.9);
-    dummy.rotation.set(b.h * 0.3, b.h * 6.2, 0);
+    dummy.position.set(b.x, b.y + b.sy * 0.10, b.z);
+    dummy.scale.set(b.sx, b.sy, b.sx * 0.88);
+    dummy.rotation.set(0, b.h * 6.2, (b.h - 0.5) * 0.18);
     dummy.updateMatrix();
     bushes.setMatrixAt(i, dummy.matrix);
-    cTmp.setHSL(0.30 + b.h * 0.045, 0.28, 0.19 + b.h * 0.06, THREE.SRGBColorSpace);
+    cTmp.setHSL(0.28 + b.h * 0.06, 0.20, 0.16 + b.h * 0.06, THREE.SRGBColorSpace);
     bushes.setColorAt(i, cTmp);
   });
   bushes.computeBoundingSphere();
@@ -564,13 +617,34 @@ const hazardMastTex = makeHazardMastTex(maxAniso);
 
 const padGroup = new THREE.Group();
 padGroup.position.set(PAD_X, 0, PAD_Z);
-const steelMat = new THREE.MeshStandardMaterial({ color: 0x616e7a, roughness: 0.34, metalness: 0.74 });
-const darkSteel = new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.40, metalness: 0.80 });
-const whiteTankMat = new THREE.MeshStandardMaterial({ color: 0xeeeae3, roughness: 0.36, metalness: 0.22 });
-const redArmMat = new THREE.MeshStandardMaterial({ color: 0xa44734, roughness: 0.42, metalness: 0.16 });
-const pipeMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd4, roughness: 0.28, metalness: 0.82 });
-const concreteMat = new THREE.MeshStandardMaterial({ color: 0xbcb7ac, roughness: 0.90, metalness: 0.0 });
+const steelMat = new THREE.MeshStandardMaterial({ color: 0x5c6975, roughness: 0.32, metalness: 0.76 });
+const darkSteel = new THREE.MeshStandardMaterial({ color: 0x262e36, roughness: 0.38, metalness: 0.80 });
+const whiteTankMat = new THREE.MeshStandardMaterial({ color: 0xdcd9d0, roughness: 0.40, metalness: 0.18, envMapIntensity: 0.42 });
+const redArmMat = new THREE.MeshStandardMaterial({ color: 0x9c4230, roughness: 0.42, metalness: 0.16 });
+const pipeMat = new THREE.MeshStandardMaterial({ color: 0xbac5cd, roughness: 0.26, metalness: 0.84 });
+const concreteMat = new THREE.MeshStandardMaterial({ color: 0x9d988d, roughness: 0.92, metalness: 0.0 });
 const holdArms = [];
+
+// Soft procedural radial contact-shadow AO texture grounding all launch-complex structures
+const aoTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  gr.addColorStop(0.0, 'rgba(10, 14, 18, 0.56)');
+  gr.addColorStop(0.55, 'rgba(12, 16, 20, 0.26)');
+  gr.addColorStop(1.0, 'rgba(12, 16, 20, 0.0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+function addContactAO(x, y, z, rx, rz, opacity = 0.65) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(rx, rz),
+    new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z);
+  padGroup.add(m);
+}
 
 function addStrut(a, b, r, mat, parent) {
   const dir = new THREE.Vector3().subVectors(b, a);
@@ -583,6 +657,12 @@ function addStrut(a, b, r, mat, parent) {
 }
 
 {
+  // Massive Concrete Seawall Foundation extending deep below water so corners NEVER hover!
+  const subFoundation = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.85, 10.4), concreteMat);
+  subFoundation.position.y = -0.22;
+  subFoundation.receiveShadow = true;
+  padGroup.add(subFoundation);
+
   // Raised Concrete Launch Apron (y = 0.04..0.52 — completely above terrainHeightAt = 0.04!)
   const apron = new THREE.Mesh(
     new THREE.BoxGeometry(12.6, 0.48, 9.8),
@@ -597,10 +677,17 @@ function addStrut(a, b, r, mat, parent) {
   padGroup.add(apron);
 
   // Concrete apron retaining curb edge facing lagoon
-  const curb = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.22, 0.55), concreteMat);
-  curb.position.set(0, 0.12, 4.95);
+  const curb = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.36, 0.56), concreteMat);
+  curb.position.set(0, 0.06, 4.95);
   curb.receiveShadow = true;
   padGroup.add(curb);
+
+  // Contact AO grounding decals across the deck & sand slabs
+  addContactAO(0, 0.532, 0, 5.8, 4.8, 0.72);
+  addContactAO(-2.45, 0.534, -1.35, 2.3, 2.3, 0.78);
+  addContactAO(4.2, 0.534, -3.4, 2.9, 2.9, 0.74);
+  addContactAO(-7.6, 0.295, -2.6, 3.6, 3.6, 0.65);
+  addContactAO(-10.8, 0.295, -3.1, 3.0, 3.0, 0.65);
 
   // Recessed Flame Trench + Angled Deflector Ramp
   const trench = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.22, 3.8), darkSteel);
@@ -689,7 +776,11 @@ function addStrut(a, b, r, mat, parent) {
   wCap.position.set(wx, 6.32, wz);
   const wBase = new THREE.Mesh(new THREE.ConeGeometry(0.88, 0.8, 20), steelMat);
   wBase.rotation.x = Math.PI; wBase.position.set(wx, 3.68, wz);
-  padGroup.add(wTank, wCap, wBase);
+  const wCollar = new THREE.Mesh(new THREE.TorusGeometry(0.885, 0.036, 8, 28), steelMat);
+  wCollar.rotation.x = Math.PI / 2; wCollar.position.set(wx, 6.26, wz);
+  const wVent = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.20, 0.28, 12), darkSteel);
+  wVent.position.set(wx, 7.22, wz);
+  padGroup.add(wTank, wCap, wBase, wCollar, wVent);
   for (const [lx, lz] of [[-0.62, -0.62], [0.62, -0.62], [0.62, 0.62], [-0.62, 0.62]]) {
     addStrut(new THREE.Vector3(wx + lx * 1.25, 0.45, wz + lz * 1.25), new THREE.Vector3(wx + lx, 4.1, wz + lz), 0.06, steelMat, padGroup);
   }
@@ -697,15 +788,17 @@ function addStrut(a, b, r, mat, parent) {
 
   // Twin Spherical Cryogenic LOX / RP-1 Tanks & Insulated Feed Pipeline
   for (const [cx, cz, r] of [[-7.6, -2.6, 1.38], [-10.8, -3.1, 1.12]]) {
-    const slab = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.15, r * 1.22, 0.25, 20), concreteMat);
-    slab.position.set(cx, 0.16, cz);
+    const slab = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.15, r * 1.24, 0.42, 22), concreteMat);
+    slab.position.set(cx, 0.08, cz);
     slab.receiveShadow = true;
     const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 18), whiteTankMat);
     sphere.position.set(cx, r + 0.55, cz);
     sphere.castShadow = !isSoftwareGl; sphere.receiveShadow = true;
-    const band = new THREE.Mesh(new THREE.TorusGeometry(r * 1.005, 0.04, 8, 28), steelMat);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(r * 1.005, 0.042, 8, 28), steelMat);
     band.rotation.x = Math.PI / 2; band.position.set(cx, r + 0.55, cz);
-    padGroup.add(slab, sphere, band);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.18, 12), darkSteel);
+    cap.position.set(cx, r * 2 + 0.54, cz);
+    padGroup.add(slab, sphere, band, cap);
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 2 + Math.PI / 4;
       addStrut(
@@ -969,7 +1062,7 @@ export {
   isSoftwareGl, renderFrame, afterDraw, handleResize,
   renderer, scene, camera, controls,
   hemiLight, keyLight, rimLight, plumeLight,
-  skyMat, starMat, limbMat, waterMat,
+  skyMat, starMat, limbMat, waterMat, ridgeMats,
   padGroup, holdArms, cloudSprites, cloudTex,
   rocket, rocketBodyMat, rocketTrimMat, rocketRedMat, plumePivot, plumeGroup, plumeMat, rcsPuffs,
   ghostRocket, ghostBodyMat, ghostTrimMat,

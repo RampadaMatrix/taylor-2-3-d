@@ -9,13 +9,14 @@ import {
   computeNozzleGimbal, computeIgnitionShake, computeSmokeParticle, shouldUseTransparent,
 } from './physics.js';
 import { computePieceWeights, computeCameraGoal } from './director.js';
+import { getPhraseState } from './choreography.js';
 import { SCENES, TOTAL_DUR } from './curriculum.js';
-import { state, runtime, renderTex } from './state.js';
+import { state, runtime, renderTex, getFocusPiece, setHoverPiece, togglePinPiece, clearPin } from './state.js';
 import {
   isSoftwareGl, renderFrame, afterDraw,
   renderer, scene, camera, controls,
   hemiLight, keyLight, rimLight, plumeLight,
-  skyMat, starMat, limbMat, waterMat,
+  skyMat, starMat, limbMat, waterMat, ridgeMats,
   padGroup, holdArms, cloudSprites,
   rocket, rocketBodyMat, rocketTrimMat, rocketRedMat, plumePivot, plumeGroup, plumeMat, rcsPuffs,
   ghostRocket, ghostBodyMat,
@@ -52,7 +53,7 @@ import { beginLabels, putLabel, endLabels } from './labels.js';
 import { linkedInsetEl, drawProofPlate } from './inset.js';
 import {
   setCam, getScene, clearOverrides, updateLiveReadoutOnly, updateTether,
-  renderHeroCard, renderDrawers,
+  renderHeroCard, renderDrawers, syncDrawerActiveScene,
   trayProgFill, topScene, scrubFill, scrubDot, timecodeEl, btnPlay,
 } from './ui.js';
 
@@ -68,15 +69,37 @@ let rcsPulse = 0;
 let wasC2Locked = false;
 let wasC3Locked = false;
 let wasN7Locked = false;
+let lastProgStr = '';
+let lastScrubStr = '';
+let lastTimecodeStr = '';
+let lastInSpace = null;
+let lastBodyMode = '';
+let lastBodySpace = '';
+let lastBodyAlt = '';
+let snapSpaceOnJump = false;
 
 // Pre-allocated scratch helpers (zero per-frame allocations)
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _tmpTan = new THREE.Vector3();
 const _tmpVec = new THREE.Vector3();
-const _fogDayCol = new THREE.Color().setRGB(0.81, 0.87, 0.91, THREE.SRGBColorSpace);
-const _fogSpaceCol = new THREE.Color().setRGB(0.24, 0.40, 0.58, THREE.SRGBColorSpace);
+const _fogDayCol = new THREE.Color().setRGB(0.79, 0.85, 0.89, THREE.SRGBColorSpace);
+const _fogSpaceCol = new THREE.Color().setRGB(0.135, 0.215, 0.315, THREE.SRGBColorSpace);
 const _inkDark = new THREE.Color(0x1b2733);
 const _inkLight = new THREE.Color(0xf1f6fb);
+const _ridgeDayCol = new THREE.Color(0xffffff);
+const _ridgeSpaceCol = new THREE.Color(0x283e54);
+const _curveDayTrue = new THREE.Color(COLORS.true);
+const _curveDayP0 = new THREE.Color(COLORS.p0);
+const _curveDayP1 = new THREE.Color(COLORS.p1);
+const _curveDayP2 = new THREE.Color(COLORS.p2);
+const _curveDayP3 = new THREE.Color(COLORS.p3);
+const _curveDayErr = new THREE.Color(COLORS.err);
+const _curveSpaceTrue = new THREE.Color(0x6eaef2);
+const _curveSpaceP0 = new THREE.Color(0xe6c373);
+const _curveSpaceP1 = new THREE.Color(0xcab0ee);
+const _curveSpaceP2 = new THREE.Color(0x78cfa8);
+const _curveSpaceP3 = new THREE.Color(0x72c8d8);
+const _curveSpaceErr = new THREE.Color(0xea8f7a);
 const _smokeCool = new THREE.Color(0xdbe4ee);
 const _smokeWarm = new THREE.Color(0xf5d6b0);
 const _steamCool = new THREE.Color(0xeef2f6);
@@ -87,8 +110,8 @@ const _camShakeOff = new THREE.Vector3();
 
 const _gridDayMinor = new THREE.Color(0x283848);
 const _gridDayMajor = new THREE.Color(0x1f3042);
-const _gridSpaceMinor = new THREE.Color(0x6d93b5);
-const _gridSpaceMajor = new THREE.Color(0x98bee0);
+const _gridSpaceMinor = new THREE.Color(0x527496);
+const _gridSpaceMajor = new THREE.Color(0x7aa4c8);
 const _camGoalPos = new THREE.Vector3();
 const _camGoalLook = new THREE.Vector3();
 const _spotTarget = new THREE.Vector3();
@@ -96,13 +119,29 @@ const _lastGapAnchor = new THREE.Vector3();
 let _lastSpotKey = null;
 let _wasSpotVisible = false;
 
+// Crisp 3D camera shutter flash halo at A(0, 1) for Act 1 b02 ("one last clear photo")
+const photoFlashGroup = new THREE.Group();
+const photoFlashRingMat = new THREE.MeshBasicMaterial({
+  color: 0xfff8ea, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+});
+const photoFlashCoreMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+});
+const photoFlashRing = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.92, 48), photoFlashRingMat);
+const photoFlashCore = new THREE.Mesh(new THREE.CircleGeometry(0.66, 36), photoFlashCoreMat);
+photoFlashGroup.add(photoFlashCore, photoFlashRing);
+photoFlashGroup.position.copy(mathToWorld(0, 1, Z_MATH + 0.08));
+photoFlashGroup.renderOrder = 14;
+photoFlashGroup.visible = false;
+mathRig.add(photoFlashGroup);
+
 renderDrawers();
 renderHeroCard(SCENES[0], 0);
 window.addEventListener('load', () => { renderHeroCard(); renderDrawers(); });
 
 let activePiece = null;
 function pieceAlpha(base, piece) {
-  return computePieceWeights({ activePiece, hoverPiece: state.hoverPiece, piece, base });
+  return computePieceWeights({ activePiece, hoverPiece: getFocusPiece(), piece, base });
 }
 
 function setRocketMaterialOpacity(vis) {
@@ -128,6 +167,8 @@ const _ndc = new THREE.Vector2();
 const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -PAD_Z);
 const _hitPt = new THREE.Vector3();
 let _dragKind = null; // 'c2' | 'c3' | 't' | null
+let _downPos = null;
+let _lastCanvasHover = null;
 
 function pointerToMath(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
@@ -141,8 +182,38 @@ function pointerToMath(clientX, clientY) {
   };
 }
 
+function hitTestMathCurve(m, evS) {
+  if (!m || !evS || (evS.axesAlpha ?? 0) < 0.4) return null;
+  const tNow = evS.drawT ?? 1.5;
+  const tLo = Math.min(0, tNow) - 0.08;
+  const tHi = Math.max(0, tNow) + 0.08;
+  // Check error brace proximity near tTip first
+  if (evS.gapDeg !== null && (evS.showTrue ?? 0) > 0.35 && Math.abs(tNow) > 0.22) {
+    const yT = Math.exp(tNow), yP = taylorE(tNow, evS.gapDeg, evS.c2, evS.c3);
+    const side = tNow < 0 ? -1 : 1;
+    if (Math.abs(m.t - (tNow + side * 0.08)) < 0.14 && m.h >= Math.min(yT, yP) - 0.12 && m.h <= Math.max(yT, yP) + 0.12) {
+      return 'err';
+    }
+  }
+  if (m.t < tLo || m.t > tHi) return null;
+  const cands = [];
+  if ((evS.showTrue ?? 0) > 0.4) cands.push(['true', Math.exp(m.t)]);
+  if ((evS.showP3 ?? 0) > 0.4) cands.push(['p3', taylorE(m.t, 3, evS.c2, evS.c3)]);
+  if ((evS.showP2 ?? 0) > 0.4) cands.push(['p2', taylorE(m.t, 2, evS.c2)]);
+  if ((evS.showP1 ?? 0) > 0.4) cands.push(['p1', 1 + m.t]);
+  if ((evS.showP0 ?? 0) > 0.4) cands.push(['p0', 1]);
+  let best = null;
+  let bestD = 0.16;
+  for (const [piece, yVal] of cands) {
+    const d = Math.abs(m.h - yVal);
+    if (d < bestD) { bestD = d; best = piece; }
+  }
+  return best;
+}
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || runtime.lastEvSnap?.plate === 'wall') return;
+  _downPos = { x: e.clientX, y: e.clientY };
   const evS = runtime.lastEvSnap;
   if (!evS || (evS.axesAlpha ?? 0) < 0.4) return;
   const m = pointerToMath(e.clientX, e.clientY);
@@ -165,8 +236,17 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
-  if (!_dragKind) return;
   const m = pointerToMath(e.clientX, e.clientY);
+  if (!_dragKind) {
+    if (runtime.lastEvSnap?.plate === 'wall') return;
+    const hit = hitTestMathCurve(m, runtime.lastEvSnap);
+    if (hit !== _lastCanvasHover) {
+      _lastCanvasHover = hit;
+      renderer.domElement.style.cursor = hit ? 'pointer' : '';
+      setHoverPiece(hit);
+    }
+    return;
+  }
   if (!m) return;
   const evS = runtime.lastEvSnap;
   const tNow = evS?.drawT ?? 1.5;
@@ -174,11 +254,14 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     const nt = clamp(m.t, -1.25, 1.5);
     state.overrideT = nt;
     state.playing = false; btnPlay.textContent = '▶';
+    runtime.dragCue = { kind: 't', val: nt, until: performance.now() + 950 };
     playErrorTone({ enabled: state.soundOn, error: Math.abs(Math.exp(nt) - taylorE(nt, evS.gapDeg ?? 1, evS.c2, evS.c3)), locked: Math.abs(nt) < 0.08 });
   } else if (_dragKind === 'c2' && Math.abs(tNow) > 0.2) {
     const c2Next = clamp((m.h - 1 - tNow) / (tNow * tNow), -0.2, 1.25);
     if (state.mode === 'exercise') state.c2 = c2Next;
     else { state.lessonC2 = c2Next; state.overrideC2 = c2Next; }
+    runtime.dragCue = { kind: 'c2', val: c2Next, until: performance.now() + 950 };
+    setHoverPiece('p2');
     const hit = Math.abs(c2Next - 0.5) < 0.03;
     playErrorTone({ enabled: state.soundOn, error: Math.abs(2 * c2Next - 1), locked: hit && !wasC2Locked });
     wasC2Locked = hit;
@@ -186,15 +269,35 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     const c3Next = clamp((m.h - 1 - tNow - (evS.c2 ?? 0.5) * tNow * tNow) / (tNow * tNow * tNow), -0.1, 0.55);
     if (state.mode === 'exercise') state.c3 = c3Next;
     else { state.overrideC3 = c3Next; }
+    runtime.dragCue = { kind: 'c3', val: c3Next, until: performance.now() + 950 };
+    setHoverPiece('p3');
     const hit = Math.abs(c3Next - 1 / 6) < 0.02;
     playErrorTone({ enabled: state.soundOn, error: Math.abs(6 * c3Next - 1), locked: hit && !wasC3Locked });
     wasC3Locked = hit;
   }
 });
 
-const endDrag = () => {
-  if (!_dragKind) return;
+renderer.domElement.addEventListener('pointerleave', () => {
+  if (_lastCanvasHover) {
+    if (state.hoverPiece === _lastCanvasHover) setHoverPiece(null);
+    _lastCanvasHover = null;
+  }
+  if (!_dragKind) renderer.domElement.style.cursor = '';
+});
+
+const endDrag = (e) => {
+  if (!_dragKind) {
+    if (_downPos && e && Math.hypot(e.clientX - _downPos.x, e.clientY - _downPos.y) < 5) {
+      const m = pointerToMath(e.clientX, e.clientY);
+      const hit = runtime.lastEvSnap?.plate === 'wall' ? null : hitTestMathCurve(m, runtime.lastEvSnap);
+      if (hit) togglePinPiece(hit);
+      else if (state.pinnedPiece) clearPin();
+    }
+    _downPos = null;
+    return;
+  }
   _dragKind = null;
+  _downPos = null;
   controls.enabled = true;
   renderer.domElement.style.cursor = '';
 };
@@ -219,11 +322,13 @@ function animate(now = performance.now()) {
     plate: null, plateAlpha: 0, gapDeg: null, focusA: 0, flashCurve: null, flashU: 0,
     showGhosts: false, ghostN: 0, showAllTips: false,
     strobeAlpha: 0, stepBlocksAlpha: 0, stepBlocksProgress: 0,
+    photoFlash: 0, fogQuestionVis: 0, autoErrorBand: false,
   };
   let useAlt = false;
   let curSceneId = 'b01';
   let curAltMode = null;
   let curSceneU = 0;
+  let curPhraseU = 0;
   let curFogMystery = false;
   let curBeatStage = 4;
   let activeAnchor = 'ptA';
@@ -240,28 +345,25 @@ function animate(now = performance.now()) {
     curSceneU = u;
     curFogMystery = Boolean(s.fogMystery);
     curBeatStage = s.notationStage ?? 0;
-    let pIdx = 0;
-    for (let i = 0; i < s.phrases.length; i++) if (u >= s.phrases[i].at) pIdx = i;
-    const activePh = s.phrases[clamp(pIdx, 0, s.phrases.length - 1)];
-    activePiece = state.hoverPiece ? null : (activePh?.piece || null);
+    const { pIdx, pu, activePh } = getPhraseState(s.phrases, u);
+    curPhraseU = pu;
+    activePiece = getFocusPiece() ? null : (activePh?.piece || null);
     activeAnchor = state.hoverAnchor || activePh?.anchor || 'ptA';
-    if (idx !== state.lastIdx || pIdx !== state.lastPhrase) {
-      if (idx !== state.lastIdx) {
-        state.lastIdx = idx;
-        state.activeWhatIf = null;
-        state.hoverAnchor = null;
-        runtime.lastReadoutHtml = '';
-        clearOverrides();
-        if (!state.followTeacher) setCam(s.cam);
-        topScene.textContent = `Taylor Series 3D · ${s.label}`;
-        renderDrawers();
-      }
-      state.lastPhrase = pIdx;
-      renderHeroCard(s, pIdx);
+    const beatChanged = idx !== state.lastIdx;
+    const phraseChanged = pIdx !== state.lastPhrase;
+    if (beatChanged) {
+      state.lastIdx = idx;
+      state.activeWhatIf = null;
+      state.hoverAnchor = null;
+      runtime.lastReadoutHtml = '';
+      clearOverrides();
+      if (s.id === 'b14') state.lessonC2 = 0.5;
+      if (state.snapCam) snapSpaceOnJump = true;
+      if (!state.followTeacher) setCam(s.cam);
+      const nextTop = `Taylor Series 3D · ${s.label}`;
+      if (topScene.textContent !== nextTop) topScene.textContent = nextTop;
+      syncDrawerActiveScene(idx);
     }
-    const uBeat = clamp((state.elapsed - s.start) / s.dur, 0, 1);
-    trayProgFill.style.width = `${(uBeat * 100).toFixed(1)}%`;
-    trayProgFill.classList.toggle('is-settle', uBeat > s.raw / s.dur);
     ev = Object.assign(ev, s.eval(u));
     if (state.activeWhatIf !== null && s.whatIf?.[state.activeWhatIf]) {
       const wi = s.whatIf[state.activeWhatIf];
@@ -271,21 +373,34 @@ function animate(now = performance.now()) {
       if (wi.key === 'degN') { ev.showGhosts = true; ev.ghostN = wi.val; ev.gapDeg = wi.val; }
       if (wi.key === 'geomN') { ev.altN = wi.val; }
     }
+    if (beatChanged || phraseChanged) {
+      runtime.lastEvSnap = ev;
+      state.lastPhrase = pIdx;
+      renderHeroCard(s, pIdx);
+    }
+    const uBeat = clamp((state.elapsed - s.start) / s.dur, 0, 1);
+    const progStr = `${(uBeat * 100).toFixed(1)}%`;
+    if (progStr !== lastProgStr) {
+      lastProgStr = progStr;
+      trayProgFill.style.width = progStr;
+    }
+    const isSettle = uBeat > s.raw / s.dur;
+    if (trayProgFill.classList.contains('is-settle') !== isSettle) trayProgFill.classList.toggle('is-settle', isSettle);
     if (s.altMode) {
       if (s.altMode === 'cosSym') {
         useAlt = true;
         const n = ev.altN ?? 4;
-        setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null);
+        setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null, `cosSym|${n}`);
         putLabel('cos-sym', _tmpVec.set(10, 29 + 7.2, PAD_Z + 0.5), renderTex(`\\cos(x)\\;\\text{vs}\\;\\textcolor{#265c48}{T_{${n}}(x)}\\;\\text{(even)}`), 'is-card', HEX.p2, '', 0, -10, 1, activeAnchor === 'altCenter');
       } else if (s.altMode === 'cosShift') {
         useAlt = true;
         const a = ev.altA ?? 0;
-        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null);
+        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `cosShift|${a.toFixed(2)}`);
         putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1, activeAnchor === 'altCenter');
       } else if (s.altMode === 'geomWall') {
         useAlt = true;
         const n = ev.altN ?? state.lessonGeomN;
-        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 }, `geomWall|${n}`);
         putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1, activeAnchor === 'altPole');
         putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
         putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
@@ -296,10 +411,10 @@ function animate(now = performance.now()) {
           ev.showTrue = 1; ev.drawT = 1.5; ev.gapDeg = n; ev.showP1 = 0.25; ev.showP2 = 0.3; ev.showP3 = 0.35;
         } else {
           useAlt = true;
-          if (c === 'cos') setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null);
-          else if (c === 'sin') setAltCurve(Math.sin, (x) => taylorSin(x, n), null, -2.8, 2.8, 5.2, 4.4, [0, 0], null, null);
+          if (c === 'cos') setAltCurve(Math.cos, (x) => taylorCos(x, n, 0), null, -2.8, 2.8, 5.2, 4.4, [0, 1], null, null, `expCos|${n}`);
+          else if (c === 'sin') setAltCurve(Math.sin, (x) => taylorSin(x, n), null, -2.8, 2.8, 5.2, 4.4, [0, 0], null, null, `expSin|${n}`);
           else {
-            setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+            setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, n), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 }, `expGeom|${n}`);
             putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1);
             putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
             putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
@@ -307,9 +422,16 @@ function animate(now = performance.now()) {
         }
       }
     }
-    const pct = (state.elapsed / TOTAL_DUR) * 100;
-    scrubFill.style.width = `${pct}%`; scrubDot.style.left = `${pct}%`;
-    timecodeEl.textContent = `${fmtTime(state.elapsed)} / ${fmtTime(TOTAL_DUR)}`;
+    const pctStr = `${((state.elapsed / TOTAL_DUR) * 100).toFixed(2)}%`;
+    if (pctStr !== lastScrubStr) {
+      lastScrubStr = pctStr;
+      scrubFill.style.width = pctStr; scrubDot.style.left = pctStr;
+    }
+    const tcStr = `${fmtTime(state.elapsed)} / ${fmtTime(TOTAL_DUR)}`;
+    if (tcStr !== lastTimecodeStr) {
+      lastTimecodeStr = tcStr;
+      timecodeEl.textContent = tcStr;
+    }
   } else if (state.mode === 'example') {
     if (state.exTask === 0) {
       ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.axesAlpha = 1; ev.tAxisGrow = 1;
@@ -320,21 +442,21 @@ function animate(now = performance.now()) {
       ev.showP3 = state.exDeg === 3 ? 1 : 0;
       ev.showTrue = state.exReveal ? 1 : 0;
       ev.gapDeg = state.exReveal ? state.exDeg : null;
-      topScene.textContent = 'Taylor Series 3D · Blind Forecast';
+      if (topScene.textContent !== 'Taylor Series 3D · Blind Forecast') topScene.textContent = 'Taylor Series 3D · Blind Forecast';
     } else {
       useAlt = true; ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 1.0;
       if (state.exTask === 1) {
         const a = state.cosA;
-        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null);
+        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `exCos|${a.toFixed(2)}`);
         putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1);
-        putLabel('alt-g', _tmpVec.set(10 + 3.0 * 4.4, 29 + taylorCos(3.0, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{stale }a=0\\text{ ghost}`), '', HEX.p1, '', 0, 12, 0.92);
-        topScene.textContent = 'Taylor Series 3D · Recenter cos(x)';
+        putLabel('alt-g', _tmpVec.set(10 + 3.0 * 4.4, 29 + taylorCos(3.0, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{stale }a=0\\text{ ghost}`), 'is-card', HEX.p1, '', 0, 18, 0.92);
+        if (topScene.textContent !== 'Taylor Series 3D · Recenter cos(x)') topScene.textContent = 'Taylor Series 3D · Recenter cos(x)';
       } else {
-        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, state.geomN), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 });
+        setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, state.geomN), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 }, `exGeom|${state.geomN}`);
         putLabel('pole-w', _tmpVec.set(10 + 1 * 7.2, 29 + 3.6 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#8b3626}{x = 1\\;\\;(1/0\\text{ cliff})}`), 'is-card', HEX.err, '', 0, -8, 1);
         putLabel('pole-m', _tmpVec.set(10 - 1 * 7.2, 29 + 1.2 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#7d5a1c}{x = -1}`), 'is-card', HEX.p0, '', -16, -6, 0.96);
         putLabel('disk-lbl', _tmpVec.set(10, 29 + 0.1 * 2.2, PAD_Z + 0.5), renderTex(`\\textcolor{#1b5e46}{\\text{safe }(-1,\\,1)}`), 'is-card', HEX.p2, '', 0, 20, 0.96);
-        topScene.textContent = 'Taylor Series 3D · Real-Line Cliff';
+        if (topScene.textContent !== 'Taylor Series 3D · Real-Line Cliff') topScene.textContent = 'Taylor Series 3D · Real-Line Cliff';
       }
     }
   } else {
@@ -348,18 +470,19 @@ function animate(now = performance.now()) {
       ev.ribbonP3 = state.taskIdx === 1 ? 1 : 0;
       ev.plate = state.taskIdx === 0 ? 'deriv' : 'd2'; ev.plateAlpha = 1;
       ev.gapDeg = state.taskIdx === 0 ? 2 : 3;
-      topScene.textContent = `Taylor Series 3D · Exercise ${state.taskIdx + 1}/4`;
+      const exTxt = `Taylor Series 3D · Exercise ${state.taskIdx + 1}/4`;
+      if (topScene.textContent !== exTxt) topScene.textContent = exTxt;
     } else {
       useAlt = true;
       if (state.taskIdx === 2) {
-        setAltCurve(Math.cos, (x) => 1 + state.cosC2 * x * x, null, -2.5, 2.5, 5.8, 5.4, [0, 1], null, null);
+        setAltCurve(Math.cos, (x) => 1 + state.cosC2 * x * x, null, -2.5, 2.5, 5.8, 5.4, [0, 1], null, null, `taskCos|${state.cosC2.toFixed(2)}`);
         putLabel('cos-p', _tmpVec.set(10, 29 + 5.8 + 1.8, PAD_Z + 0.5), renderTex(`P(x) = 1 + (${state.cosC2.toFixed(2)})x^2`), 'is-card', HEX.p2, '', 0, -10, 1);
-        topScene.textContent = 'Taylor Series 3D · Exercise 3/4 (cos)';
+        if (topScene.textContent !== 'Taylor Series 3D · Exercise 3/4 (cos)') topScene.textContent = 'Taylor Series 3D · Exercise 3/4 (cos)';
       } else {
         const th = state.sinTheta;
-        setAltCurve(Math.sin, (x) => x, (x) => taylorSin(x, 3), -0.4, 2.0, 6.2, 7.6, [0, 0], [th, Math.sin(th)], null);
+        setAltCurve(Math.sin, (x) => x, (x) => taylorSin(x, 3), -0.4, 2.0, 6.2, 7.6, [0, 0], [th, Math.sin(th)], null, `taskSin|${th.toFixed(2)}`);
         putLabel('sin-t', _tmpVec.set(10 + th * 7.6, 29 + Math.sin(th) * 6.2, PAD_Z + 0.5), renderTex(`\\theta = ${th.toFixed(2)},\\;\\Delta = ${Math.abs(Math.sin(th) - th).toFixed(3)}`), 'is-card', HEX.err, '', 16, -24, 1);
-        topScene.textContent = 'Taylor Series 3D · Exercise 4/4 (sin)';
+        if (topScene.textContent !== 'Taylor Series 3D · Exercise 4/4 (sin)') topScene.textContent = 'Taylor Series 3D · Exercise 4/4 (sin)';
       }
     }
   }
@@ -429,7 +552,7 @@ function animate(now = performance.now()) {
       if (fDeg <= 3 && !ev.showAllTips) {
         const fcSpec = formatForecastTipSpec(effectiveStage, degClamped, tTip, fVal, fHex[degClamped]);
         const platePush = ev.plate && tTip > 0 && tTip < 0.78;
-        putLabel('fc-tag', fPt, specHtml(fcSpec), 'is-card', fHex[degClamped], `p${degClamped}`, platePush ? -102 : (tTip < 0 ? -102 : 102), platePush ? 28 : -2, 0.98, activeAnchor === 'forecast');
+        putLabel('fc-tag', fPt, specHtml(fcSpec), 'is-card', fHex[degClamped], `p${degClamped}`, platePush ? -34 : (tTip < 0 ? -36 : 36), platePush ? 26 : -14, 0.98, activeAnchor === 'forecast');
       }
     }
   }
@@ -504,16 +627,35 @@ function animate(now = performance.now()) {
     sp.visible = sm.opacity > 0.02;
   });
 
-  // Poetic zero-equation fog-mystery marker on b01 above the cloud deck
-  if (state.mode === 'lesson' && curFogMystery && ev.cloudLift < 0.2) {
-    const qVis = clamp((ev.launchU - 0.14) / 0.28, 0.45, 1);
+  // Poetic zero-equation fog-mystery marker on b01 — STRICTLY zero until rocket enters clouds
+  const fogQVis = ev.fogQuestionVis || 0;
+  if (state.mode === 'lesson' && curFogMystery && ev.cloudLift < 0.2 && fogQVis > 0.01) {
     const bob = Math.sin(sec * 2.1) * 0.42;
-    putLabel('fog-q', _tmpVec.set(PAD_X + 1.2, Math.max(12.5, rocket.position.y + 4.8) + bob, PAD_Z + 0.5), `? &nbsp;Where is it now?`, 'is-mystery', '', '', 0, 0, qVis);
+    putLabel('fog-q', _tmpVec.set(PAD_X + 2.2, Math.max(21.5, Math.min(26.5, rocket.position.y + 1.8)) + bob, PAD_Z + 0.5), `<span class="myst-q"><span class="myst-dot"></span>Where is it now?</span>`, 'is-mystery', '', '', 0, 0, fogQVis);
+  }
+
+  // Camera shutter flash pulse at exact A(0, 1) during b02 ("one last clear photo")
+  const pf = ev.photoFlash || 0;
+  if (!useAlt && pf > 0.01) {
+    photoFlashGroup.visible = true;
+    const expand = 0.85 + (1 - pf) * 2.4;
+    photoFlashRing.scale.setScalar(expand);
+    photoFlashRingMat.opacity = pf * 0.92;
+    photoFlashCore.scale.setScalar(0.55 + pf * 0.85);
+    photoFlashCoreMat.opacity = Math.pow(pf, 1.6) * 0.65;
+  } else {
+    photoFlashGroup.visible = false;
   }
 
   // Dynamic, physically consistent atmosphere (strictly driven by cloudLift / useAlt — zero daylight star leak!)
   const rawSpaceTarget = useAlt ? 1.0 : clamp(ev.cloudLift, 0, 1);
-  smoothSpace = lerp(smoothSpace, rawSpaceTarget, clamp(dt * 4.2, 0, 1));
+  if (snapSpaceOnJump || state.snapSpace) {
+    smoothSpace = rawSpaceTarget;
+    snapSpaceOnJump = false;
+    state.snapSpace = false;
+  } else {
+    smoothSpace = lerp(smoothSpace, rawSpaceTarget, clamp(dt * 4.2, 0, 1));
+  }
   const atm = computeAtmosphereState({
     cloudLift: smoothSpace,
     useAlt: false,
@@ -526,14 +668,30 @@ function animate(now = performance.now()) {
   limbMat.uniforms.uOpacity.value = atm.limbOpacity;
   scene.fog.density = atm.fogDensity;
   scene.fog.color.lerpColors(_fogDayCol, _fogSpaceCol, s);
+  ridgeMats.forEach((rm) => rm.color.lerpColors(_ridgeDayCol, _ridgeSpaceCol, s));
   hemiLight.intensity = atm.hemiIntensity;
   keyLight.intensity = atm.keyIntensity;
   rimLight.intensity = atm.rimIntensity;
   scene.environmentIntensity = atm.envIntensity;
-  document.body.classList.toggle('in-space', s > 0.55);
-  document.body.dataset.mode = state.mode;
-  document.body.dataset.space = s.toFixed(2);
-  document.body.dataset.alt = useAlt ? '1' : '0';
+  const inSpaceNow = s > 0.26;
+  if (inSpaceNow !== lastInSpace) {
+    lastInSpace = inSpaceNow;
+    document.body.classList.toggle('in-space', inSpaceNow);
+  }
+  if (state.mode !== lastBodyMode) {
+    lastBodyMode = state.mode;
+    document.body.dataset.mode = state.mode;
+  }
+  const spaceStr = s.toFixed(2);
+  if (spaceStr !== lastBodySpace) {
+    lastBodySpace = spaceStr;
+    document.body.dataset.space = spaceStr;
+  }
+  const altStr = useAlt ? '1' : '0';
+  if (altStr !== lastBodyAlt) {
+    lastBodyAlt = altStr;
+    document.body.dataset.alt = altStr;
+  }
 
   // Sync ALL coordinate axes, grid, ticks, cones & drop lines uniformly from slate ink (day) to blueprint (space)
   hShaftMat.uniforms.uSpace.value = s;
@@ -544,6 +702,30 @@ function animate(now = performance.now()) {
   dropMat.color.lerpColors(_inkDark, _inkLight, inkBlend);
   gridMinorMat.color.lerpColors(_gridDayMinor, _gridSpaceMinor, inkBlend);
   gridMajorMat.color.lerpColors(_gridDayMajor, _gridSpaceMajor, inkBlend);
+
+  // Elevate 3D curve ink colors & subtle emissive luminosity against deep observatory sky
+  const cEm = lerp(0.28, 0.52, inkBlend);
+  p0Tube.material.color.lerpColors(_curveDayP0, _curveSpaceP0, inkBlend);
+  p0Tube.material.emissive.copy(p0Tube.material.color); p0Tube.material.emissiveIntensity = cEm;
+  p1Tube.material.color.lerpColors(_curveDayP1, _curveSpaceP1, inkBlend);
+  p1Tube.material.emissive.copy(p1Tube.material.color); p1Tube.material.emissiveIntensity = cEm;
+  p2Tube.material.color.lerpColors(_curveDayP2, _curveSpaceP2, inkBlend);
+  p2Tube.material.emissive.copy(p2Tube.material.color); p2Tube.material.emissiveIntensity = cEm;
+  p3Tube.material.color.lerpColors(_curveDayP3, _curveSpaceP3, inkBlend);
+  p3Tube.material.emissive.copy(p3Tube.material.color); p3Tube.material.emissiveIntensity = cEm;
+  gapMat.color.lerpColors(_curveDayErr, _curveSpaceErr, inkBlend);
+  gapMat.emissive.copy(gapMat.color);
+  tipTrue.material.color.lerpColors(_curveDayTrue, _curveSpaceTrue, inkBlend);
+  tipTrue.material.emissive.copy(tipTrue.material.color);
+  tipP0.material.color.copy(p0Tube.material.color); tipP0.material.emissive.copy(p0Tube.material.color);
+  tipP1.material.color.copy(p1Tube.material.color); tipP1.material.emissive.copy(p1Tube.material.color);
+  tipP2.material.color.copy(p2Tube.material.color); tipP2.material.emissive.copy(p2Tube.material.color);
+  tipP3.material.color.copy(p3Tube.material.color); tipP3.material.emissive.copy(p3Tube.material.color);
+  trueDash.children.forEach((d) => {
+    d.material.color.lerpColors(_curveDayTrue, _curveSpaceTrue, inkBlend);
+    d.material.emissive.copy(d.material.color);
+    d.material.emissiveIntensity = lerp(0.32, 0.56, inkBlend);
+  });
 
   // Clear cloud veil smoothly & completely behind the orbital math stage (no dirty gray streak in space!)
   cloudSprites.forEach((sp) => {
@@ -585,9 +767,9 @@ function animate(now = performance.now()) {
 
     const zScale = state.zoomMag >= 100 ? 0.22 : state.zoomMag >= 10 ? 0.48 : 1.0;
     const zoomChanged = state.zoomMag !== lastZoomMag;
-    if (zoomChanged || Math.abs(ev.c2 - lastC2) > 0.0005 || Math.abs(ev.c3 - lastC3) > 0.0005) {
+    if (zoomChanged || Math.abs(ev.c2 - lastC2) > 0.004 || Math.abs(ev.c3 - lastC3) > 0.004) {
       lastC2 = ev.c2; lastC3 = ev.c3; lastZoomMag = state.zoomMag;
-      const r0 = 0.050 * zScale, r1 = 0.050 * zScale, r2 = 0.052 * zScale, r3 = 0.054 * zScale;
+      const r0 = 0.062 * zScale, r1 = 0.064 * zScale, r2 = 0.066 * zScale, r3 = 0.070 * zScale;
       if (zoomChanged) {
         updateTubeGeo(p0Tube, () => 1, CURVE_T_MIN, CURVE_T_MAX, Z_MATH, r0);
         updateTubeGeo(p1Tube, (t) => 1 + t, CURVE_T_MIN, CURVE_T_MAX, Z_MATH + 0.01, r1);
@@ -616,8 +798,8 @@ function animate(now = performance.now()) {
     tCone.position.set(tAxisMax * M_SX + 0.25, CLOUD_BASE_Y - M_SY, PAD_Z + Z_MATH);
     tCone.visible = tGrow > 0.08;
 
-    anchorDot.visible = aa > 0.02;
-    anchorDot.material.opacity = aa;
+    anchorDot.visible = aa > 0.02 || pf > 0.02;
+    anchorDot.material.opacity = Math.max(aa, pf * 0.9);
     const isPtAFocus = activeAnchor === 'ptA' || ev.focusA > 0.2;
     const aScaleBase = state.zoomMag >= 100 ? 0.24 : state.zoomMag >= 10 ? 0.44 : 1.0;
     const aPulse = aScaleBase * (isPtAFocus ? 1.06 + 0.06 * Math.sin(sec * 4.2) : 1.0);
@@ -665,8 +847,8 @@ function animate(now = performance.now()) {
     const corrDeg = ev.showGhosts ? ev.ghostN : (ev.gapDeg !== null ? ev.gapDeg : (ev.showP3 > 0.4 ? 3 : ev.showP2 > 0.4 ? 2 : ev.showP1 > 0.4 ? 1 : 0));
     updateSafeCorridor({ visible: aa > 0.35 && (ev.tAxisGrow || 0) > 0.5 && (ev.showP0 > 0.2 || ev.showP1 > 0.2 || ev.showP2 > 0.2 || ev.showP3 > 0.2 || ev.showGhosts), deg: corrDeg, c2: ev.c2, c3: ev.c3, alpha: aa });
 
-    // Amber Error Band funnel (auto-shown strictly on Act 6 remainder beat b19, or when toggled)
-    const autoBounds = state.mode === 'lesson' && curSceneId === 'b19';
+    // Amber Error Band funnel (auto-shown via choreography on b19, or when toggled)
+    const autoBounds = Boolean(ev.autoErrorBand) || (state.mode === 'lesson' && curSceneId === 'b19');
     const remRes = updateLagrangeFunnel({
       visible: aa > 0.35 && (state.showBounds || autoBounds) && state.zoomMag === 1,
       deg: corrDeg,
@@ -676,7 +858,7 @@ function animate(now = performance.now()) {
     });
     if (remRes.active && remRes.labelPos) {
       const bStr = remRes.bound < 0.001 ? '<0.001' : remRes.bound.toFixed(3);
-      putLabel('rem-bnd', remRes.labelPos, specHtml(formatErrorBandSpec(effectiveStage, bStr)), 'is-card', '#c4642f', '', -44, -18, 0.94);
+      putLabel('rem-bnd', remRes.labelPos, specHtml(formatErrorBandSpec(effectiveStage, bStr)), 'is-card', '#c4642f', '', -86, -24, 0.94);
     }
 
     if (ev.showGhosts && ev.ghostN >= 7 && !wasN7Locked) {
@@ -727,12 +909,12 @@ function animate(now = performance.now()) {
       const gapHot = activeAnchor === 'gap';
       const braceRad = (gapHot ? 0.082 : 0.062) * (state.zoomMag >= 10 ? 0.55 : 1.0);
       const braceW = state.zoomMag >= 10 ? 0.48 : 1.05;
-      const bSig = `${xBase.toFixed(2)}|${pLo.y.toFixed(2)}|${pHi.y.toFixed(2)}|${pHi.z.toFixed(2)}|${side}|${braceRad.toFixed(3)}|${braceW.toFixed(2)}`;
+      const bSig = `${xBase.toFixed(1)}|${pLo.y.toFixed(1)}|${pHi.y.toFixed(1)}|${pHi.z.toFixed(1)}|${side}|${braceRad.toFixed(3)}|${braceW.toFixed(2)}`;
       const braceRes = computeCurlyBracePoints({ xBase, yLo: pLo.y, yHi: pHi.y, side, width: braceW, segPerCurve: 8 });
       if (bSig !== lastBraceSig) {
         lastBraceSig = bSig;
         const pts3 = braceRes.pts.map((pt) => new THREE.Vector3(pt.x, pt.y, pHi.z));
-        const nextGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts3), 48, braceRad, 10, false);
+        const nextGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts3), 32, braceRad, 8, false);
         gapBraceMesh.geometry.dispose();
         gapBraceMesh.geometry = nextGeo;
       }
@@ -749,7 +931,7 @@ function animate(now = performance.now()) {
       gArr[0]=g0.x; gArr[1]=g0.y; gArr[2]=g0.z; gArr[3]=pHi.x; gArr[4]=pHi.y; gArr[5]=pHi.z;
       guideGeo.attributes.position.needsUpdate = true; guideLine.computeLineDistances();
       const mid = _tmpVec.set(braceRes.cusp.x + side * 0.25, braceRes.cusp.y, pHi.z);
-      putLabel('gap', mid, specHtml(formatGapSpec(effectiveStage, Math.abs(yT - yP))), '', HEX.err, 'err', side < 0 ? -62 : 62, 0, 0.98, activeAnchor === 'gap');
+      putLabel('gap', mid, specHtml(formatGapSpec(effectiveStage, Math.abs(yT - yP))), 'is-card', HEX.err, 'err', side < 0 ? -34 : 34, 0, 0.98, activeAnchor === 'gap');
     } else gapCaliper.visible = false;
 
     // Living Instruments: Strobe photo beads + dual ruler hairlines (Acts 1 & 2)
@@ -771,37 +953,42 @@ function animate(now = performance.now()) {
     if (aa > 0.25) {
       const hAx = formatAxisSpec(effectiveStage, 'h');
       const tAx = formatAxisSpec(effectiveStage, 't');
-      if (hAx) putLabel('ax-h', hAxisTop, specHtml(hAx), 'is-axis', '', '', 0, -22, aa);
-      if (tAx) putLabel('ax-t', mathToWorld(tAxisMax, 0, Z_MATH), specHtml(tAx), 'is-axis', '', '', 34, 2, aa * (ev.tAxisGrow || 0));
-      putLabel('tk-0', mathToWorld(0, 0, Z_MATH + 0.01), renderTex('0'), 'is-tick', '', '', 0, 18, aa * (ev.tAxisGrow || 0));
-      if ((ev.tAxisGrow || 0) > 0.55) putLabel('tk-m1', mathToWorld(-1.0, 0, Z_MATH + 0.01), renderTex('{-}1.0'), 'is-tick', '', '', 0, 18, aa * 0.92);
-      if ((ev.tAxisGrow || 0) > 0.42) putLabel('tk-05', mathToWorld(0.5, 0, Z_MATH + 0.01), renderTex('0.5'), 'is-tick', '', '', 0, 18, aa * 0.85);
-      if ((ev.tAxisGrow || 0) > 0.62) putLabel('tk-10', mathToWorld(1.0, 0, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', 0, 18, aa * 0.85);
-      if ((ev.tAxisGrow || 0) > 0.72) putLabel('tk-15', mathToWorld(1.5, 0, Z_MATH + 0.01), renderTex('1.5'), 'is-tick', '', '', 0, 18, aa);
-      putLabel('tk-h1', mathToWorld(0, 1, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', -38, 0, aa);
-      putLabel('tk-h2', mathToWorld(0, 2, Z_MATH + 0.01), renderTex('2.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
-      putLabel('tk-h3', mathToWorld(0, 3, Z_MATH + 0.01), renderTex('3.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
-      putLabel('tk-h4', mathToWorld(0, 4, Z_MATH + 0.01), renderTex('4.0'), 'is-tick', '', '', -30, 0, aa * 0.82);
+      if (hAx) putLabel('ax-h', hAxisTop, specHtml(hAx), 'is-axis', '', '', 0, -18, aa);
+      if (tAx) putLabel('ax-t', mathToWorld(tAxisMax, 0, Z_MATH), specHtml(tAx), 'is-axis', '', '', 30, 1, aa * (ev.tAxisGrow || 0));
+      putLabel('tk-0', mathToWorld(0, 0, Z_MATH + 0.01), renderTex('0'), 'is-tick', '', '', 0, 16, aa * (ev.tAxisGrow || 0));
+      if ((ev.tAxisGrow || 0) > 0.55) putLabel('tk-m1', mathToWorld(-1.0, 0, Z_MATH + 0.01), renderTex('{-}1.0'), 'is-tick', '', '', 0, 16, aa * 0.88);
+      if ((ev.tAxisGrow || 0) > 0.42) putLabel('tk-05', mathToWorld(0.5, 0, Z_MATH + 0.01), renderTex('0.5'), 'is-tick', '', '', 0, 16, aa * 0.82);
+      if ((ev.tAxisGrow || 0) > 0.62) putLabel('tk-10', mathToWorld(1.0, 0, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', 0, 16, aa * 0.82);
+      if ((ev.tAxisGrow || 0) > 0.72) putLabel('tk-15', mathToWorld(1.5, 0, Z_MATH + 0.01), renderTex('1.5'), 'is-tick', '', '', 0, 16, aa * 0.96);
+      putLabel('tk-h1', mathToWorld(0, 1, Z_MATH + 0.01), renderTex('1.0'), 'is-tick', '', '', -24, 0, aa);
+      putLabel('tk-h2', mathToWorld(0, 2, Z_MATH + 0.01), renderTex('2.0'), 'is-tick', '', '', -24, 0, aa * 0.80);
+      putLabel('tk-h3', mathToWorld(0, 3, Z_MATH + 0.01), renderTex('3.0'), 'is-tick', '', '', -24, 0, aa * 0.80);
+      putLabel('tk-h4', mathToWorld(0, 4, Z_MATH + 0.01), renderTex('4.0'), 'is-tick', '', '', -24, 0, aa * 0.80);
       const showCompactA = ev.showP0 > 0 || ev.showP1 > 0 || ev.showP2 > 0 || curSceneId === 'b11a';
       const aSpec = formatAnchorSpec(effectiveStage, { compact: showCompactA });
-      if (aSpec) {
-        putLabel('pt-a', mathToWorld(0, 1, Z_MATH + 0.01), specHtml(aSpec), 'is-card', HEX.p0, 'p0', curSceneId === 'b11a' ? -92 : aSpec.ox, curSceneId === 'b11a' ? -30 : aSpec.oy, aa, activeAnchor === 'ptA');
+      if (aSpec && (curSceneId !== 'b02' || (ev.focusA || 0) > 0.12)) {
+        const aOx = curSceneId === 'b02' ? -38 : (curSceneId === 'b11a' ? -36 : -36);
+        const aOy = curSceneId === 'b02' ? 28 : (curSceneId === 'b11a' ? -24 : 30);
+        putLabel('pt-a', mathToWorld(0, 1, Z_MATH + 0.01), specHtml(aSpec), 'is-card', HEX.p0, 'p0', aOx, aOy, curSceneId === 'b02' ? clamp((ev.focusA - 0.12) / 0.32, 0, 1) : aa, activeAnchor === 'ptA');
       }
     }
     if (ev.showSlopeTri > 0.5 && ev.plate !== 'loupe') {
       const sLbl = formatSlopeLabels(effectiveStage);
-      putLabel('st-dt', mathToWorld(0.5, 1, Z_MATH + 0.01), specHtml(sLbl.dt), 'is-tick', '', '', 0, 18, ev.showSlopeTri);
-      putLabel('st-dh', mathToWorld(1.0, 1.5, Z_MATH + 0.01), specHtml(sLbl.dh), 'is-tick', '', '', 38, 0, ev.showSlopeTri);
+      putLabel('st-dt', mathToWorld(0.5, 1, Z_MATH + 0.01), specHtml(sLbl.dt), 'is-tick', '', '', 0, 16, ev.showSlopeTri);
+      putLabel('st-dh', mathToWorld(1.0, 1.5, Z_MATH + 0.01), specHtml(sLbl.dh), 'is-tick', '', '', 34, 0, ev.showSlopeTri);
     }
+    // Keep ALL curve end-labels aligned on one tidy outer rail (right when t >= 0, left when t < 0)
+    const railSide = tTip < 0 ? -1 : 1;
+    const railOx = railSide * 42;
     if (ev.showAllTips) {
-      if (ev.showP0 > 0.45 && tTip > 0.2) putLabel('tip-p0', tipP0.position, specHtml(formatAllTipSpec(effectiveStage, 0, 1, HEX.p0)), '', HEX.p0, 'p0', 64, 2, ev.showP0, activePiece === 'p0');
-      if (ev.showP1 > 0.45 && Math.abs(tTip) > 0.2) putLabel('tip-p1', tipP1.position, specHtml(formatAllTipSpec(effectiveStage, 1, 1 + tTip, HEX.p1)), '', HEX.p1, 'p1', tTip < 0 ? -64 : 64, 2, ev.showP1, activePiece === 'p1');
-      if (ev.showP2 > 0.45 && tTip > 0.2) putLabel('tip-p2', tipP2.position, specHtml(formatAllTipSpec(effectiveStage, 2, taylorE(tTip, 2, ev.c2), HEX.p2)), '', HEX.p2, 'p2', 64, 2, ev.showP2, activePiece === 'p2');
-      if (ev.showP3 > 0.45 && tTip > 0.2) putLabel('tip-p3', tipP3.position, specHtml(formatAllTipSpec(effectiveStage, 3, taylorE(tTip, 3, ev.c2, ev.c3), HEX.p3)), '', HEX.p3, 'p3', -68, 8, ev.showP3, activePiece === 'p3');
+      if (ev.showP0 > 0.45 && tTip > 0.2) putLabel('tip-p0', tipP0.position, specHtml(formatAllTipSpec(effectiveStage, 0, 1, HEX.p0)), 'is-card', HEX.p0, 'p0', railOx, 0, ev.showP0, activePiece === 'p0');
+      if (ev.showP1 > 0.45 && Math.abs(tTip) > 0.2) putLabel('tip-p1', tipP1.position, specHtml(formatAllTipSpec(effectiveStage, 1, 1 + tTip, HEX.p1)), 'is-card', HEX.p1, 'p1', railOx, 0, ev.showP1, activePiece === 'p1');
+      if (ev.showP2 > 0.45 && tTip > 0.2) putLabel('tip-p2', tipP2.position, specHtml(formatAllTipSpec(effectiveStage, 2, taylorE(tTip, 2, ev.c2), HEX.p2)), 'is-card', HEX.p2, 'p2', railOx, 0, ev.showP2, activePiece === 'p2');
+      if (ev.showP3 > 0.45 && tTip > 0.2) putLabel('tip-p3', tipP3.position, specHtml(formatAllTipSpec(effectiveStage, 3, taylorE(tTip, 3, ev.c2, ev.c3), HEX.p3)), 'is-card', HEX.p3, 'p3', railOx, 4, ev.showP3, activePiece === 'p3');
     }
     if (ev.showTrue > 0.45 && Math.abs(tTip) > 0.2) {
-      const ox = tTip < 0 ? -68 : (tTip < 0.78 ? -28 : 74);
-      const oy = tTip < 0 ? -18 : (tTip < 0.78 ? -52 : -18);
+      const ox = tTip < 0 ? -38 : 38;
+      const oy = tTip < 0 ? -18 : -22;
       putLabel('tip-true', tipTrue.position, specHtml(formatRocketTipSpec(effectiveStage, Math.exp(tTip))), 'is-card', HEX.true, 'true', ox, oy, ev.showTrue, activeAnchor === 'rocket');
     }
   } else {
@@ -825,7 +1012,7 @@ function animate(now = performance.now()) {
   };
   runtime.lastEvSnap = ev;
   if (state.mode === 'lesson') {
-    updateLiveReadoutOnly(getScene().s, ev);
+    updateLiveReadoutOnly(getScene().s, ev, curSceneU, curPhraseU);
   }
 
   // Soft featherless optical glow ONLY behind discrete focal points (ZERO hard flat rings!)
@@ -870,7 +1057,7 @@ function animate(now = performance.now()) {
   const plateOpen = Boolean(ev.plate && ev.plateAlpha > 0.02 && !mathDrawerOpen);
   if (plateOpen) {
     const plateN = useAlt ? (ev.altN ?? state.expN) : (ev.showGhosts ? ev.ghostN : 3);
-    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT, effectiveStage);
+    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT, effectiveStage, s > 0.26, getFocusPiece());
     linkedInsetEl.classList.add('is-open');
   } else {
     linkedInsetEl.classList.remove('is-open');

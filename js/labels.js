@@ -1,20 +1,81 @@
 import * as THREE from 'three';
 import { clamp } from './config.js';
 import { camera } from './world.js';
-import { state, setHoverPiece } from './state.js';
+import { state, getFocusPiece, setHoverPiece, togglePinPiece } from './state.js';
 
 // ============================================================================
-// 5. PROJECTED 3D LABELS (Strictly Anchored to Live THREE.Vector3 Positions!)
+// 5. PROJECTED 3D LABELS (Borderless Editorial Halo Type + Hairline SVG Leaders)
 // ============================================================================
 const labelLayer = document.getElementById('label-layer');
+const leaderLayer = document.getElementById('leader-layer');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
 const labelPool = new Map();
 const labelState = new Map();
+const smoothPos = new Map();
+const leaderPool = new Map();
 const _projVec = new THREE.Vector3();
+
+// Map textbook dark inks (for warm paper / coastal sky) -> luminous space twins
+const SPACE_COLOR_MAP = new Map([
+  ['#1e4b85', '#92c0f0'],
+  ['#7d5a1c', '#e6c57a'],
+  ['#573a78', '#cdb5ea'],
+  ['#265c48', '#8ecfb4'],
+  ['#1a5663', '#8ad0dc'],
+  ['#8b3626', '#eba08e'],
+  ['#b05421', '#f0aa72'],
+  ['#c4642f', '#f0aa72'],
+  ['#1b5e46', '#8ecfb4'],
+  ['#141c24', '#edf3fa'],
+]);
+
+function adaptColorForSpace(hex, inSpace) {
+  if (!inSpace || !hex) return hex;
+  const key = hex.toLowerCase();
+  return SPACE_COLOR_MAP.get(key) || hex;
+}
+
+function adaptHtmlForSpace(html, inSpace) {
+  if (!inSpace || !html) return html;
+  return html.replace(/color\s*:\s*(#[0-9a-fA-F]{6})/gi, (_m, c) => {
+    const hi = SPACE_COLOR_MAP.get(c.toLowerCase());
+    return hi ? `color:${hi}` : _m;
+  });
+}
+
+function getOrCreateLeader(id) {
+  let pair = leaderPool.get(id);
+  if (!pair && leaderLayer) {
+    const line = document.createElementNS(SVG_NS, 'path');
+    line.setAttribute('class', 'ldr-line');
+    const ring = document.createElementNS(SVG_NS, 'circle');
+    ring.setAttribute('class', 'ldr-ring');
+    ring.setAttribute('r', '5.0');
+    const dot = document.createElementNS(SVG_NS, 'circle');
+    dot.setAttribute('class', 'ldr-dot');
+    dot.setAttribute('r', '2.4');
+    leaderLayer.appendChild(line);
+    leaderLayer.appendChild(ring);
+    leaderLayer.appendChild(dot);
+    pair = { line, ring, dot };
+    leaderPool.set(id, pair);
+  }
+  return pair;
+}
+
 function beginLabels() {
   for (const el of labelPool.values()) el.dataset.used = '0';
+  for (const pair of leaderPool.values()) {
+    pair.line.style.display = 'none';
+    pair.ring.style.display = 'none';
+    pair.dot.style.display = 'none';
+  }
 }
+
 function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0, oy = 0, alpha = 1, isFocus = false) {
   if (alpha <= 0.03) return;
+  const inSpace = document.body.classList.contains('in-space');
   let el = labelPool.get(id);
   if (!el) {
     el = document.createElement('div');
@@ -22,16 +83,41 @@ function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0,
     labelLayer.appendChild(el);
     labelPool.set(id, el);
     el.addEventListener('pointerenter', () => { if (el.dataset.piece) setHoverPiece(el.dataset.piece); });
-    el.addEventListener('pointerleave', () => { if (el.dataset.piece) setHoverPiece(null); });
+    el.addEventListener('pointerleave', () => { if (el.dataset.piece && state.hoverPiece === el.dataset.piece) setHoverPiece(null); });
+    el.addEventListener('click', (e) => {
+      if (!el.dataset.piece) return;
+      e.stopPropagation();
+      togglePinPiece(el.dataset.piece);
+    });
   }
-  el.className = `lbl-3d ${cls} ${piece ? 'is-hoverable' : ''}`;
-  if (state.hoverPiece && piece && state.hoverPiece !== piece) el.classList.add('is-dim');
-  if (state.hoverPiece && piece && state.hoverPiece === piece) el.classList.add('is-lit');
-  if (isFocus && !state.hoverPiece) el.classList.add('is-focus');
-  if (accent) el.style.setProperty('--lbl-c', accent);
+  const hasDot = Boolean(accent) && !cls.includes('is-axis') && !cls.includes('is-tick') && !cls.includes('is-mystery');
+  const focusPiece = getFocusPiece();
+  const nextCls = `lbl-3d ${cls} ${piece ? 'is-hoverable' : ''} ${hasDot ? '' : 'no-dot'}${focusPiece && piece && focusPiece !== piece ? ' is-dim' : ''}${focusPiece && piece && focusPiece === piece ? ' is-lit' : ''}${state.pinnedPiece && piece && state.pinnedPiece === piece ? ' is-pinned' : ''}${isFocus && !focusPiece ? ' is-focus' : ''}`;
+  if (el._cls !== nextCls) {
+    el._cls = nextCls;
+    const hadLeader = el.classList.contains('has-leader');
+    el.className = nextCls;
+    if (hadLeader) el.classList.add('has-leader');
+    el._sizeDirty = true;
+  }
+  const displayAccent = adaptColorForSpace(accent, inSpace);
+  if (el._accent !== displayAccent) {
+    el._accent = displayAccent;
+    if (displayAccent) el.style.setProperty('--lbl-c', displayAccent);
+    else el.style.removeProperty('--lbl-c');
+  }
   el.dataset.piece = piece || '';
   el.dataset.used = '1';
-  if (el.innerHTML !== html) el.innerHTML = html;
+
+  const finalHtml = adaptHtmlForSpace(html, inSpace);
+  if (el._html !== finalHtml) {
+    el._html = finalHtml;
+    el.innerHTML = finalHtml;
+    el._sizeDirty = true;
+  }
+
+  const isPinned = el.classList.contains('is-tick') || el.classList.contains('is-axis');
+  const isMystery = el.classList.contains('is-mystery');
   labelState.set(id, {
     x: worldPos.x,
     y: worldPos.y,
@@ -39,51 +125,174 @@ function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0,
     ox,
     oy,
     alpha,
-    pinned: el.classList.contains('is-tick') || el.classList.contains('is-axis'),
+    accent: displayAccent || (inSpace ? '#cbdcf0' : '#3a4c5e'),
+    piece: piece || '',
+    isFocus,
+    pinned: isPinned,
+    wantsLeader: !isPinned && !isMystery && Math.hypot(ox, oy) >= 18,
   });
 }
+
 function endLabels() {
-  // Project all queued labels using the FINAL current-frame camera matrix,
-  // then run the 4-pass 2D anti-overlap solver across ALL visible pills & ticks!
   const active = [];
   const w = window.innerWidth;
   const h = window.innerHeight;
+  const inSpace = document.body.classList.contains('in-space');
+
   for (const [id, el] of labelPool.entries()) {
-    if (el.dataset.used === '0') { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    if (el.dataset.used === '0') {
+      el.style.display = 'none';
+      el.style.opacity = '0';
+      smoothPos.delete(id);
+      continue;
+    }
     const st = labelState.get(id);
-    if (!st) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    if (!st) {
+      el.style.display = 'none';
+      el.style.opacity = '0';
+      continue;
+    }
     _projVec.set(st.x, st.y, st.z).project(camera);
-    if (_projVec.z > 1 || _projVec.z < -1) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
-    const x = (_projVec.x * 0.5 + 0.5) * w + st.ox;
-    const y = (-_projVec.y * 0.5 + 0.5) * h + st.oy;
-    if (x < -80 || x > w + 80 || y < -40 || y > h + 40) { el.style.display = 'none'; el.style.opacity = '0'; continue; }
+    if (_projVec.z > 1 || _projVec.z < -1) {
+      el.style.display = 'none';
+      el.style.opacity = '0';
+      continue;
+    }
+    const ax = (_projVec.x * 0.5 + 0.5) * w;
+    const ay = (-_projVec.y * 0.5 + 0.5) * h;
+    let tx = ax + st.ox;
+    let ty = ay + st.oy;
+    if (tx < -120 || tx > w + 120 || ty < -60 || ty > h + 60) {
+      el.style.display = 'none';
+      el.style.opacity = '0';
+      continue;
+    }
     el.style.display = '';
-    el.style.opacity = String(st.alpha > 0.16 ? clamp(st.alpha * 2.2, 0, 1) : clamp(st.alpha, 0, 1));
-    active.push({ id, el, pinned: st.pinned, x, y, w: el.offsetWidth || 84, h: el.offsetHeight || 24 });
+    const op = st.alpha > 0.16 ? clamp(st.alpha * 2.2, 0, 1) : clamp(st.alpha, 0, 1);
+    const opStr = op.toFixed(2);
+    if (el._op !== opStr) { el._op = opStr; el.style.opacity = opStr; }
+    if (el._sizeDirty || !el._w) {
+      el._w = el.offsetWidth || 72;
+      el._h = el.offsetHeight || 22;
+      el._sizeDirty = false;
+    }
+    // Enforce outer-edge clearance so wide drafting plates NEVER straddle their anchor dot or axis pole
+    if (st.wantsLeader) {
+      const edgeGap = 28;
+      if (st.ox <= -20) {
+        tx = Math.min(tx, ax - el._w * 0.5 - edgeGap);
+      } else if (st.ox >= 20) {
+        tx = Math.max(tx, ax + el._w * 0.5 + edgeGap);
+      }
+      tx = clamp(tx, 14 + el._w * 0.5, w - 14 - el._w * 0.5);
+      ty = clamp(ty, 64 + el._h * 0.5, h - 72 - el._h * 0.5);
+    }
+    active.push({
+      id,
+      el,
+      st,
+      op,
+      ax,
+      ay,
+      pinned: st.pinned,
+      x: tx,
+      y: ty,
+      w: el._w,
+      h: el._h,
+    });
   }
+
+  // Sort top-to-bottom and resolve vertical overlap cleanly with generous breathing room
   active.sort((a, b) => a.y - b.y);
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     for (let i = 0; i < active.length; i++) {
       for (let j = i + 1; j < active.length; j++) {
         const A = active[i], B = active[j];
         if (A.pinned && B.pinned) continue;
-        const dx = Math.abs(A.x - B.x), minX = (A.w + B.w) * 0.5 + 8;
-        const dy = B.y - A.y, minY = (A.h + B.h) * 0.5 + 6;
+        const dx = Math.abs(A.x - B.x);
+        const minX = (A.w + B.w) * 0.5 + 12;
+        const dy = B.y - A.y;
+        const minY = (A.h + B.h) * 0.5 + (A.pinned || B.pinned ? 7 : 9);
         if (dx < minX && Math.abs(dy) < minY) {
           const push = minY - dy;
           if (A.pinned) B.y += push;
           else if (B.pinned) A.y -= push;
-          else { A.y -= push * 0.5; B.y += push * 0.5; }
+          else {
+            A.y -= push * 0.5;
+            B.y += push * 0.5;
+          }
         }
       }
     }
   }
+
   for (const item of active) {
-    item.el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) translate(-50%, -50%)`;
-    const st = labelState.get(item.id);
-    if (st) st.rect = { left: item.x - item.w * 0.5, right: item.x + item.w * 0.5, top: item.y - item.h * 0.5, bottom: item.y + item.h * 0.5, cx: item.x, cy: item.y };
+    // Gentle exponential smoothing on displaced callouts so orbiting feels buttery
+    let fx = item.x;
+    let fy = item.y;
+    const prev = smoothPos.get(item.id);
+    if (prev && !item.pinned && Math.hypot(item.x - prev.x, item.y - prev.y) < 120) {
+      fx = prev.x + (item.x - prev.x) * 0.34;
+      fy = prev.y + (item.y - prev.y) * 0.34;
+    }
+    smoothPos.set(item.id, { x: fx, y: fy });
+
+    item.el.style.transform = `translate(${fx.toFixed(1)}px, ${fy.toFixed(1)}px) translate(-50%, -50%)`;
+    const left = fx - item.w * 0.5;
+    const right = fx + item.w * 0.5;
+    const top = fy - item.h * 0.5;
+    const bottom = fy + item.h * 0.5;
+    item.st.rect = { left, right, top, bottom, cx: fx, cy: fy };
+
+    // Architectural drafting leader: anchor target reticle -> 45° chamfer -> short horizontal shoulder -> plate edge
+    const isRight = fx >= item.ax;
+    const ex = isRight ? left : right;
+    const ey = fy;
+    const edgeDist = Math.hypot(ex - item.ax, ey - item.ay);
+    const spanX = ex - item.ax;
+    const clearEnough = isRight ? spanX >= 8 : spanX <= -8;
+    const showLeader = Boolean(item.st.wantsLeader && leaderLayer && clearEnough && edgeDist < 360);
+    if (item.el.classList.contains('has-leader') !== showLeader) {
+      item.el.classList.toggle('has-leader', showLeader);
+      item.el._sizeDirty = true;
+    }
+    if (showLeader) {
+      const pair = getOrCreateLeader(item.id);
+      const shoulderDir = isRight ? -1 : 1;
+      const shoulderLen = Math.min(11, Math.abs(spanX) * 0.45);
+      const sx = ex + shoulderDir * shoulderLen;
+      const dPath = Math.abs(ey - item.ay) > 4
+        ? `M ${ex.toFixed(1)} ${ey.toFixed(1)} L ${sx.toFixed(1)} ${ey.toFixed(1)} L ${item.ax.toFixed(1)} ${item.ay.toFixed(1)}`
+        : `M ${ex.toFixed(1)} ${ey.toFixed(1)} L ${item.ax.toFixed(1)} ${item.ay.toFixed(1)}`;
+
+      const focusPiece = getFocusPiece();
+      const isDim = focusPiece && item.st.piece && focusPiece !== item.st.piece;
+      const isHot = (focusPiece && item.st.piece === focusPiece) || (item.st.isFocus && !focusPiece);
+      const strokeOp = isDim ? 0.16 : isHot ? 0.92 : (inSpace ? 0.72 : 0.62);
+
+      pair.line.setAttribute('d', dPath);
+      pair.line.setAttribute('stroke', item.st.accent);
+      pair.line.setAttribute('stroke-width', isHot ? '1.3' : '1.0');
+      pair.line.style.opacity = String((strokeOp * item.op).toFixed(3));
+      pair.line.style.display = '';
+
+      pair.ring.setAttribute('cx', item.ax.toFixed(1));
+      pair.ring.setAttribute('cy', item.ay.toFixed(1));
+      pair.ring.setAttribute('r', isHot ? '6.2' : '4.8');
+      pair.ring.setAttribute('stroke', item.st.accent);
+      pair.ring.style.opacity = String(((isDim ? 0.18 : isHot ? 0.72 : 0.48) * item.op).toFixed(3));
+      pair.ring.style.display = '';
+
+      pair.dot.setAttribute('cx', item.ax.toFixed(1));
+      pair.dot.setAttribute('cy', item.ay.toFixed(1));
+      pair.dot.setAttribute('r', isHot ? '2.9' : '2.2');
+      pair.dot.setAttribute('fill', item.st.accent);
+      pair.dot.style.opacity = String(((isDim ? 0.28 : 0.96) * item.op).toFixed(3));
+      pair.dot.style.display = '';
+    }
   }
 }
+
 function getLabelRect(id) {
   const el = labelPool.get(id);
   if (!el || el.dataset.used === '0' || el.style.display === 'none') return null;

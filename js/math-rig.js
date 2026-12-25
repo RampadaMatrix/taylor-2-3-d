@@ -12,15 +12,15 @@ import { scene } from './world.js';
 const mathRig = new THREE.Group();
 scene.add(mathRig);
 
-function makeInkTubeMat(color, opacity = 1, emissiveScale = 0.28) {
+function makeInkTubeMat(color, opacity = 1, emissiveScale = 0.34) {
   return new THREE.MeshPhysicalMaterial({
     color,
     emissive: color,
     emissiveIntensity: emissiveScale,
-    roughness: 0.26,
-    metalness: 0.18,
-    clearcoat: 0.62,
-    clearcoatRoughness: 0.20,
+    roughness: 0.24,
+    metalness: 0.14,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.18,
     transparent: opacity < 0.99,
     opacity,
     depthWrite: opacity >= 0.75,
@@ -345,12 +345,12 @@ const flashBead = new THREE.Mesh(
 );
 mathRig.add(anchorDot, flashBead);
 
-// 4D. Razor-Thin Fountain-Pen Ink Curves covering t ∈ [-1.4, 1.5]
-const trueDash = makeDashedCurve((t) => Math.exp(t), CURVE_T_MIN, CURVE_T_MAX, 48, COLORS.true, 0.048, Z_MATH);
-const p0Tube = makeTubeCurve(() => 1, CURVE_T_MIN, CURVE_T_MAX, 58, 0.050, COLORS.p0, 1, Z_MATH);
-const p1Tube = makeTubeCurve((t) => 1 + t, CURVE_T_MIN, CURVE_T_MAX, 58, 0.050, COLORS.p1, 1, Z_MATH + 0.01);
-const p2Tube = makeTubeCurve((t) => taylorE(t, 2, 0.5), CURVE_T_MIN, CURVE_T_MAX, 72, 0.052, COLORS.p2, 1, Z_MATH + 0.02);
-const p3Tube = makeTubeCurve((t) => taylorE(t, 3, 0.5, 1/6), CURVE_T_MIN, CURVE_T_MAX, 76, 0.054, COLORS.p3, 1, Z_MATH + 0.03);
+// 4D. Precision Optical Drafting Curves covering t ∈ [-1.4, 1.5]
+const trueDash = makeDashedCurve((t) => Math.exp(t), CURVE_T_MIN, CURVE_T_MAX, 48, COLORS.true, 0.062, Z_MATH);
+const p0Tube = makeTubeCurve(() => 1, CURVE_T_MIN, CURVE_T_MAX, 58, 0.062, COLORS.p0, 1, Z_MATH);
+const p1Tube = makeTubeCurve((t) => 1 + t, CURVE_T_MIN, CURVE_T_MAX, 58, 0.064, COLORS.p1, 1, Z_MATH + 0.01);
+const p2Tube = makeTubeCurve((t) => taylorE(t, 2, 0.5), CURVE_T_MIN, CURVE_T_MAX, 72, 0.066, COLORS.p2, 1, Z_MATH + 0.02);
+const p3Tube = makeTubeCurve((t) => taylorE(t, 3, 0.5, 1/6), CURVE_T_MIN, CURVE_T_MAX, 76, 0.070, COLORS.p3, 1, Z_MATH + 0.03);
 mathRig.add(trueDash, p0Tube, p1Tube, p2Tube, p3Tube);
 
 const ghostTubes = [];
@@ -744,36 +744,42 @@ function buildBranchPts(fn, x0, x1, segs, yScale, xScale, yMin = -2.4, yMax = 2.
   }
   return pts;
 }
-function setAltCurve(fnTrue, fnPoly, fnGhost, xMin, xMax, yScale, xScale, centerPt, probePt, poleCfg) {
+let lastAltSig = '';
+function setAltCurve(fnTrue, fnPoly, fnGhost, xMin, xMax, yScale, xScale, centerPt, probePt, poleCfg, cacheKey = null) {
+  if (cacheKey && cacheKey === lastAltSig) {
+    return;
+  }
+  if (cacheKey) lastAltSig = cacheKey;
+
   const leftMax = poleCfg ? poleCfg.pole - 0.18 : xMax;
-  const lPts = buildBranchPts(fnTrue, xMin, leftMax, poleCfg ? 64 : 72, yScale, xScale);
+  const lPts = buildBranchPts(fnTrue, xMin, leftMax, poleCfg ? 48 : 56, yScale, xScale);
   if (lPts.length >= 2) {
     altTrueTube.geometry.dispose();
-    altTrueTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lPts), 64, 0.072, 12, false);
+    altTrueTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lPts), poleCfg ? 48 : 56, 0.072, 10, false);
     altTrueTube.visible = true;
   } else altTrueTube.visible = false;
 
   if (poleCfg && xMax > poleCfg.pole + 0.18) {
-    const rPts = buildBranchPts(fnTrue, poleCfg.pole + 0.18, xMax, 32, yScale, xScale, -2.9, 2.95);
+    const rPts = buildBranchPts(fnTrue, poleCfg.pole + 0.18, xMax, 28, yScale, xScale, -2.9, 2.95);
     if (rPts.length >= 2) {
       altTrueTubeR.geometry.dispose();
-      altTrueTubeR.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 32, 0.072, 12, false);
+      altTrueTubeR.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 28, 0.072, 10, false);
       altTrueTubeR.visible = true;
     } else altTrueTubeR.visible = false;
   } else altTrueTubeR.visible = false;
 
-  const pPts = buildBranchPts(fnPoly, xMin, xMax, 80, yScale, xScale);
+  const pPts = buildBranchPts(fnPoly, xMin, xMax, 60, yScale, xScale);
   if (pPts.length >= 2) {
     altPolyTube.geometry.dispose();
-    altPolyTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pPts), 72, 0.078, 12, false);
+    altPolyTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pPts), 56, 0.078, 10, false);
     altPolyTube.visible = true;
   }
   altGhostTube.visible = !!fnGhost;
   if (fnGhost) {
-    const gPts = buildBranchPts(fnGhost, xMin, xMax, 72, yScale, xScale);
+    const gPts = buildBranchPts(fnGhost, xMin, xMax, 52, yScale, xScale);
     if (gPts.length >= 2) {
       altGhostTube.geometry.dispose();
-      altGhostTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 72, 0.052, 10, false);
+      altGhostTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gPts), 52, 0.052, 8, false);
     }
   }
   altCenterDot.visible = !!centerPt;

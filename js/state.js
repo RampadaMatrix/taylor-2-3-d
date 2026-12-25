@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { CAMS, INK } from './config.js';
+import { resolveFocusPiece } from './director.js';
 
 export const state = {
   mode: 'lesson', playing: true, elapsed: 0, lastIdx: -1, lastPhrase: -1,
-  whyOpen: false, hoverPiece: null, hoverAnchor: null, activeWhatIf: null,
+  whyOpen: false, hoverPiece: null, pinnedPiece: null, hoverAnchor: null, activeWhatIf: null,
   lessonC2: 0.20, lessonDegN: 3, lessonGeomN: 4,
   overrideT: null, overrideC2: null, overrideC3: null, overrideDegN: null, pausedByUser: false,
   trayMode: 'auto', trayHidden: false, trayPos: null,
@@ -38,6 +39,11 @@ export const runtime = {
   activeAnchorInk: INK.true,
   lastReadoutHtml: '',
   scrub: false,
+  dragCue: null,   // { kind: 't'|'c2'|'c3', val: number, until: number }
+  sliderCue: null, // { piece: string, until: number }
+  insetHoverPiece: null,
+  onFocusChange: null,
+  onPinChange: null,
 };
 
 const texCache = new Map();
@@ -57,14 +63,84 @@ function renderTex(tex, fallback = '') {
   }
 }
 
-function setHoverPiece(piece) {
-  state.hoverPiece = piece;
-}
-function bindCrossHover(root) {
-  root.querySelectorAll('[data-piece]').forEach((el) => {
-    el.addEventListener('pointerenter', () => setHoverPiece(el.dataset.piece));
-    el.addEventListener('pointerleave', () => setHoverPiece(null));
-  });
+function getFocusPiece() {
+  const now = typeof performance !== 'undefined' ? performance.now() : 0;
+  if (runtime.sliderCue && runtime.sliderCue.until > now && !state.hoverPiece && !state.pinnedPiece) {
+    return runtime.sliderCue.piece;
+  }
+  return resolveFocusPiece({ hoverPiece: state.hoverPiece, pinnedPiece: state.pinnedPiece });
 }
 
-export { renderTex, setHoverPiece, bindCrossHover };
+function syncCrossHighlight() {
+  if (typeof document === 'undefined') return;
+  const focus = getFocusPiece();
+  const pinned = state.pinnedPiece;
+  const nodes = document.querySelectorAll('.ph-seg[data-piece], .tr-tok[data-piece], .math-row[data-piece], .eq-term[data-piece], .inset-leg-item[data-piece]');
+  for (const el of nodes) {
+    const p = el.dataset.piece;
+    if (!p) continue;
+    const isHit = Boolean(focus && p === focus);
+    const isDim = Boolean(focus && p !== focus);
+    el.classList.toggle('is-lit', isHit);
+    el.classList.toggle('is-dim', isDim);
+    el.classList.toggle('is-pinned', Boolean(pinned && p === pinned));
+  }
+  const insetEl = document.getElementById('linked-inset');
+  if (insetEl) {
+    const hasMatch = Boolean(focus && insetEl.querySelector(`.inset-leg-item[data-piece="${focus}"]`));
+    const phraseInset = state.hoverAnchor === 'inset';
+    insetEl.classList.toggle('is-lit', hasMatch || phraseInset);
+  }
+}
+
+function setHoverPiece(piece) {
+  const next = piece || null;
+  if (state.hoverPiece === next) return;
+  state.hoverPiece = next;
+  syncCrossHighlight();
+  if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(getFocusPiece());
+}
+
+function togglePinPiece(piece) {
+  const target = piece || null;
+  if (!target) return;
+  state.pinnedPiece = state.pinnedPiece === target ? null : target;
+  syncCrossHighlight();
+  if (typeof runtime.onPinChange === 'function') runtime.onPinChange(state.pinnedPiece);
+  if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(getFocusPiece());
+}
+
+function clearPin() {
+  if (!state.pinnedPiece && !state.hoverPiece) return;
+  state.pinnedPiece = null;
+  state.hoverPiece = null;
+  syncCrossHighlight();
+  if (typeof runtime.onPinChange === 'function') runtime.onPinChange(null);
+  if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(null);
+}
+
+function bindCrossHover(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-piece]').forEach((el) => {
+    const piece = el.dataset.piece;
+    if (!piece || el.dataset.xhBound === '1') return;
+    el.dataset.xhBound = '1';
+    el.addEventListener('pointerenter', () => setHoverPiece(piece));
+    el.addEventListener('pointerleave', () => {
+      if (state.hoverPiece === piece) setHoverPiece(null);
+    });
+    el.addEventListener('click', (e) => {
+      // Allow interactive buttons/sliders to keep their own behavior unless it's a math/label token
+      if (el.tagName === 'BUTTON' || el.tagName === 'INPUT') return;
+      e.stopPropagation();
+      togglePinPiece(piece);
+    });
+  });
+  syncCrossHighlight();
+}
+
+export {
+  renderTex, getFocusPiece, syncCrossHighlight,
+  setHoverPiece, togglePinPiece, clearPin, bindCrossHover,
+};
+

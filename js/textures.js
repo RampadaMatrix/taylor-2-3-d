@@ -47,7 +47,8 @@ function fbm(noiseFn, x, y, octaves = 4) {
  * drainage stains, pad markings, plus matched roughness & bump maps.
  */
 export function makePadTextures(maxAniso = 4) {
-  const s = 512;
+  const s = 1024;
+  const scale = s / 512;
   const col = document.createElement('canvas'); col.width = col.height = s;
   const rough = document.createElement('canvas'); rough.width = rough.height = s;
   const bump = document.createElement('canvas'); bump.width = bump.height = s;
@@ -56,90 +57,110 @@ export function makePadTextures(maxAniso = 4) {
   const bc = bump.getContext('2d');
   const rand = makeRng(9012);
 
-  cc.fillStyle = '#c8c4b9';
+  cc.fillStyle = '#b4b0a5';
   cc.fillRect(0, 0, s, s);
-  rc.fillStyle = '#d8d8d8';
+  rc.fillStyle = '#dcdcdc';
   rc.fillRect(0, 0, s, s);
   bc.fillStyle = '#808080';
   bc.fillRect(0, 0, s, s);
 
   // Aggregate concrete grain + weathering patches
-  for (let i = 0; i < 6500; i++) {
-    const x = rand() * s, y = rand() * s, sz = 0.8 + rand() * 2.8;
-    const v = 165 + Math.floor(rand() * 58);
+  for (let i = 0; i < 12000; i++) {
+    const x = rand() * s, y = rand() * s, sz = (0.8 + rand() * 2.8) * scale;
+    const v = 148 + Math.floor(rand() * 58);
     cc.fillStyle = `rgba(${v},${v - 4},${v - 11},0.17)`;
     cc.fillRect(x, y, sz, sz);
-    const rv = 180 + Math.floor(rand() * 64);
+    const rv = 185 + Math.floor(rand() * 60);
     rc.fillStyle = `rgba(${rv},${rv},${rv},0.22)`;
     rc.fillRect(x, y, sz, sz);
-    const bv = 100 + Math.floor(rand() * 56);
+    const bv = 98 + Math.floor(rand() * 60);
     bc.fillStyle = `rgba(${bv},${bv},${bv},0.28)`;
     bc.fillRect(x, y, sz, sz);
   }
 
   // Subtle weathered concrete slabs
+  const slab = 64 * scale;
   for (let sy = 0; sy < 8; sy++) {
     for (let sx = 0; sx < 8; sx++) {
-      const tint = (rand() - 0.5) * 18;
-      cc.fillStyle = tint > 0 ? `rgba(255,252,244,${tint / 255})` : `rgba(38,34,30,${-tint / 255})`;
-      cc.fillRect(sx * 64, sy * 64, 64, 64);
+      const tint = (rand() - 0.5) * 20;
+      cc.fillStyle = tint > 0 ? `rgba(255,250,240,${tint / 255})` : `rgba(34,30,26,${-tint / 255})`;
+      cc.fillRect(sx * slab, sy * slab, slab, slab);
     }
   }
 
+  // Soft perimeter edge grime / weathering framing the apron slab
+  const edgeGrad = cc.createRadialGradient(s * 0.5, s * 0.5, s * 0.30, s * 0.5, s * 0.5, s * 0.68);
+  edgeGrad.addColorStop(0, 'rgba(34,32,28,0.0)');
+  edgeGrad.addColorStop(1, 'rgba(34,32,28,0.22)');
+  cc.fillStyle = edgeGrad;
+  cc.fillRect(0, 0, s, s);
+
   // Expansion joints (albedo + groove bump)
-  cc.strokeStyle = 'rgba(56,52,46,0.44)';
-  cc.lineWidth = 2;
+  cc.strokeStyle = 'rgba(46,43,38,0.46)';
+  cc.lineWidth = 2 * scale;
   bc.strokeStyle = '#282828';
-  bc.lineWidth = 3;
-  for (let g = 64; g < s; g += 64) {
+  bc.lineWidth = 3 * scale;
+  for (let g = slab; g < s; g += slab) {
     cc.beginPath(); cc.moveTo(g, 0); cc.lineTo(g, s); cc.stroke();
     cc.beginPath(); cc.moveTo(0, g); cc.lineTo(s, g); cc.stroke();
     bc.beginPath(); bc.moveTo(g, 0); bc.lineTo(g, s); bc.stroke();
     bc.beginPath(); bc.moveTo(0, g); bc.lineTo(s, g); bc.stroke();
   }
 
-  // Diagonal yellow/charcoal hazard perimeter border
+  // Muted ochre/charcoal aerospace hazard perimeter border
   cc.save();
-  cc.strokeStyle = '#c89b2b';
-  cc.lineWidth = 10;
-  cc.strokeRect(18, 18, s - 36, s - 36);
-  cc.strokeStyle = '#2a2d30';
-  cc.setLineDash([14, 14]);
-  cc.strokeRect(18, 18, s - 36, s - 36);
+  cc.strokeStyle = '#b68e32';
+  cc.lineWidth = 9 * scale;
+  cc.strokeRect(18 * scale, 18 * scale, s - 36 * scale, s - 36 * scale);
+  cc.strokeStyle = '#282c30';
+  cc.setLineDash([14 * scale, 14 * scale]);
+  cc.strokeRect(18 * scale, 18 * scale, s - 36 * scale, s - 36 * scale);
   cc.restore();
 
   // Safety ring around center launch mount
   cc.save();
-  cc.strokeStyle = 'rgba(204,158,42,0.8)';
-  cc.lineWidth = 6;
+  cc.strokeStyle = 'rgba(182,142,50,0.72)';
+  cc.lineWidth = 4.5 * scale;
   cc.beginPath();
-  cc.arc(s * 0.5, s * 0.5, 118, 0, Math.PI * 2);
+  cc.arc(s * 0.5, s * 0.5, 122 * scale, 0, Math.PI * 2);
   cc.stroke();
   cc.restore();
 
-  // Subtle stencil label on apron front edge
-  cc.save();
-  cc.fillStyle = 'rgba(42,46,50,0.62)';
-  cc.font = 'bold 28px monospace';
-  cc.textAlign = 'center';
-  cc.fillText('PAD A  ·  eᵗ', s * 0.5, s - 42);
-  cc.restore();
-
-  // Deep radial exhaust blast scorch & heat glazing
-  const scorch = cc.createRadialGradient(s * 0.5, s * 0.5, 18, s * 0.5, s * 0.5, 168);
-  scorch.addColorStop(0, 'rgba(22,19,17,0.86)');
-  scorch.addColorStop(0.45, 'rgba(44,39,34,0.48)');
-  scorch.addColorStop(0.78, 'rgba(72,64,56,0.16)');
-  scorch.addColorStop(1, 'rgba(72,64,56,0.0)');
+  // Deep radial exhaust blast scorch & heat glazing (rendered BEFORE crisp front apron stencil!)
+  const scorch = cc.createRadialGradient(s * 0.5, s * 0.5, 18 * scale, s * 0.5, s * 0.5, 174 * scale);
+  scorch.addColorStop(0, 'rgba(18,16,14,0.88)');
+  scorch.addColorStop(0.45, 'rgba(38,34,30,0.52)');
+  scorch.addColorStop(0.76, 'rgba(64,58,50,0.18)');
+  scorch.addColorStop(1, 'rgba(64,58,50,0.0)');
   cc.fillStyle = scorch;
   cc.fillRect(0, 0, s, s);
 
   // Smoother vitrified roughness inside scorched blast zone
-  const rScorch = rc.createRadialGradient(s * 0.5, s * 0.5, 14, s * 0.5, s * 0.5, 140);
+  const rScorch = rc.createRadialGradient(s * 0.5, s * 0.5, 14 * scale, s * 0.5, s * 0.5, 136 * scale);
   rScorch.addColorStop(0, 'rgba(130,130,130,0.75)');
   rScorch.addColorStop(1, 'rgba(130,130,130,0.0)');
   rc.fillStyle = rScorch;
   rc.fillRect(0, 0, s, s);
+
+  // Crisp aerospace stencil painted cleanly along the un-scorched front concrete edge
+  cc.save();
+  const textY = s - 46 * scale;
+  cc.strokeStyle = 'rgba(38,44,50,0.34)';
+  cc.lineWidth = 2.5 * scale;
+  cc.beginPath();
+  cc.moveTo(s * 0.5 - 148 * scale, textY - 9 * scale);
+  cc.lineTo(s * 0.5 - 104 * scale, textY - 9 * scale);
+  cc.moveTo(s * 0.5 + 104 * scale, textY - 9 * scale);
+  cc.lineTo(s * 0.5 + 148 * scale, textY - 9 * scale);
+  cc.stroke();
+
+  cc.fillStyle = 'rgba(28,34,40,0.78)';
+  cc.font = `700 ${Math.round(23 * scale)}px "Inter", "Helvetica Neue", Arial, sans-serif`;
+  cc.textAlign = 'center';
+  cc.textBaseline = 'alphabetic';
+  if ('letterSpacing' in cc) cc.letterSpacing = `${Math.round(5 * scale)}px`;
+  cc.fillText('PAD 01 · EXP(t)', s * 0.5 + 2 * scale, textY);
+  cc.restore();
 
   const colorTex = new THREE.CanvasTexture(col);
   colorTex.colorSpace = THREE.SRGBColorSpace;
@@ -157,7 +178,8 @@ export function makePadTextures(maxAniso = 4) {
  * Aerospace rocket hull panel-line, rivet, roll-pattern & thermal soot textures.
  */
 export function makeRocketTextures(maxAniso = 4) {
-  const w = 512, h = 512;
+  const w = 1024, h = 1024;
+  const sc = 2;
   const col = document.createElement('canvas'); col.width = w; col.height = h;
   const bump = document.createElement('canvas'); bump.width = w; bump.height = h;
   const rough = document.createElement('canvas'); rough.width = w; rough.height = h;
@@ -166,44 +188,46 @@ export function makeRocketTextures(maxAniso = 4) {
   const rc = rough.getContext('2d');
   const rand = makeRng(3311);
 
-  cc.fillStyle = '#f2efe9';
+  cc.fillStyle = '#eae6de';
   cc.fillRect(0, 0, w, h);
   bc.fillStyle = '#808080';
   bc.fillRect(0, 0, w, h);
-  rc.fillStyle = '#5c5c5c';
+  rc.fillStyle = '#626262';
   rc.fillRect(0, 0, w, h);
 
   // Subtle brushed metal / paint micro-variation
-  for (let i = 0; i < 2400; i++) {
+  for (let i = 0; i < 4200; i++) {
     const x = rand() * w, y = rand() * h;
     const v = 228 + Math.floor(rand() * 24);
     cc.fillStyle = `rgba(${v},${v - 2},${v - 6},0.16)`;
-    cc.fillRect(x, y, 2 + rand() * 8, 1.5);
+    cc.fillRect(x, y, (2 + rand() * 8) * sc, 1.5 * sc);
   }
 
   // Horizontal tank weld seams & vertical panel lines
   cc.strokeStyle = 'rgba(130,136,142,0.42)';
-  cc.lineWidth = 1.5;
+  cc.lineWidth = 1.5 * sc;
   bc.strokeStyle = '#404040';
-  bc.lineWidth = 2;
-  for (const py of [80, 165, 255, 345, 430]) {
+  bc.lineWidth = 2 * sc;
+  for (const py0 of [80, 165, 255, 345, 430]) {
+    const py = py0 * sc;
     cc.beginPath(); cc.moveTo(0, py); cc.lineTo(w, py); cc.stroke();
     bc.beginPath(); bc.moveTo(0, py); bc.lineTo(w, py); bc.stroke();
     // Rivet dots along weld seams
     cc.fillStyle = 'rgba(95,102,110,0.45)';
-    for (let rx = 8; rx < w; rx += 16) {
-      cc.fillRect(rx, py - 4, 2, 2);
-      cc.fillRect(rx, py + 3, 2, 2);
+    for (let rx = 8 * sc; rx < w; rx += 16 * sc) {
+      cc.fillRect(rx, py - 4 * sc, 2 * sc, 2 * sc);
+      cc.fillRect(rx, py + 3 * sc, 2 * sc, 2 * sc);
     }
   }
-  for (const px of [0, 128, 256, 384]) {
+  for (const px0 of [0, 128, 256, 384]) {
+    const px = px0 * sc;
     cc.strokeStyle = 'rgba(145,150,156,0.28)';
     cc.beginPath(); cc.moveTo(px, 0); cc.lineTo(px, h); cc.stroke();
     bc.beginPath(); bc.moveTo(px, 0); bc.lineTo(px, h); bc.stroke();
   }
 
   // Classic Saturn / sounding-rocket black-and-white optical roll-pattern checkers
-  const rollY = 250, rollH = 54;
+  const rollY = 250 * sc, rollH = 54 * sc;
   for (let i = 0; i < 8; i++) {
     cc.fillStyle = i % 2 === 0 ? '#1d2630' : '#f2efe9';
     cc.fillRect(i * (w / 8), rollY, w / 8, rollH);
@@ -211,30 +235,38 @@ export function makeRocketTextures(maxAniso = 4) {
 
   // Crisp aerospace crimson-oxide band
   cc.fillStyle = '#a34432';
-  cc.fillRect(0, 152, w, 34);
+  cc.fillRect(0, 152 * sc, w, 34 * sc);
 
   // Subtle thermal exhaust soot gradient near aft skirt (high v in lathe -> bottom y)
-  const soot = cc.createLinearGradient(0, h, 0, h - 140);
+  const soot = cc.createLinearGradient(0, h, 0, h - 140 * sc);
   soot.addColorStop(0, 'rgba(34,29,25,0.62)');
   soot.addColorStop(0.55, 'rgba(60,54,48,0.18)');
   soot.addColorStop(1, 'rgba(60,54,48,0.0)');
   cc.fillStyle = soot;
-  cc.fillRect(0, h - 140, w, 140);
+  cc.fillRect(0, h - 140 * sc, w, 140 * sc);
 
   // Higher roughness on soot band
-  const rSoot = rc.createLinearGradient(0, h, 0, h - 140);
+  const rSoot = rc.createLinearGradient(0, h, 0, h - 140 * sc);
   rSoot.addColorStop(0, 'rgba(210,210,210,0.85)');
   rSoot.addColorStop(1, 'rgba(210,210,210,0.0)');
   rc.fillStyle = rSoot;
-  rc.fillRect(0, h - 140, w, 140);
+  rc.fillRect(0, h - 140 * sc, w, 140 * sc);
 
-  // Crisp vertical mission stencil
+  // Crisp aerospace mission stencil with tracking & hairline rules
   cc.save();
-  cc.fillStyle = 'rgba(24,32,42,0.72)';
-  cc.font = 'bold 26px monospace';
+  cc.fillStyle = 'rgba(24,32,42,0.82)';
+  cc.font = `700 ${21 * sc}px "Inter", "Helvetica Neue", Arial, sans-serif`;
   cc.textAlign = 'center';
-  cc.fillText('TAYLOR-1', w * 0.25, 224);
-  cc.fillText('TAYLOR-1', w * 0.75, 224);
+  if ('letterSpacing' in cc) cc.letterSpacing = `${4 * sc}px`;
+  for (const cx of [w * 0.25, w * 0.75]) {
+    cc.fillText('TAYLOR-1', cx, 224 * sc);
+    cc.strokeStyle = 'rgba(163,68,50,0.72)';
+    cc.lineWidth = 1.6 * sc;
+    cc.beginPath();
+    cc.moveTo(cx - 58 * sc, 232 * sc);
+    cc.lineTo(cx + 58 * sc, 232 * sc);
+    cc.stroke();
+  }
   cc.restore();
 
   const colorTex = new THREE.CanvasTexture(col);

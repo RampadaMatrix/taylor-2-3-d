@@ -1,12 +1,14 @@
 import { CAMS, HEX, INK, STEP_TITLES, clamp, taylorE, taylorCos, taylorSin, taylorGeom } from './config.js';
 import { SCENES, TOTAL_DUR } from './curriculum.js';
-import { state, runtime, renderTex, setHoverPiece, bindCrossHover } from './state.js';
+import { state, runtime, renderTex, getFocusPiece, syncCrossHighlight, setHoverPiece, clearPin, bindCrossHover } from './state.js';
+import { getPieceMeta, matchColorToPiece, computeTetherRoute } from './director.js';
 import { camera, renderer, controls, handleResize } from './world.js';
 import { linkedInsetEl } from './inset.js';
 import { getLabelRect } from './labels.js';
 import { unlockAudio, playErrorTone } from './audio.js';
 import { speakNarration, stopNarration } from './narrator.js';
 import { resolveEffectiveStage } from './notation.js';
+import { getTeacherCue } from './choreography.js';
 
 function setCam(k) {
   if (k === 'follow') {
@@ -20,12 +22,14 @@ function setCam(k) {
   document.querySelectorAll('.cam-btn').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.cam === k));
   });
+  if (typeof refreshStatusRow === 'function') refreshStatusRow();
 }
 controls.addEventListener('start', () => {
   state.camLerp = false;
   if (state.followTeacher) {
     state.followTeacher = false;
     document.querySelectorAll('.cam-btn').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    refreshStatusRow();
   }
 });
 
@@ -183,17 +187,194 @@ function buildLiveReadout(s, ev) {
   return `${tok(c === 'geom' ? '1/(1−x)' : c === 'exp' ? 'eˣ' : `${c}(x)`, INK.true, 'true', true)}${sep()}${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`miss(${xP}) ${Math.abs(act - pr).toFixed(4)}`, Math.abs(act - pr) < 0.02 ? INK.p2 : INK.err, 'err', true)}`;
 }
 
-function updateLiveReadoutOnly(s, ev) {
+let lastLiveCueText = null;
+function refreshLiveCue(s, u = 0, ev = {}) {
+  const wrap = document.getElementById('tray-live-cue');
+  const txtEl = document.getElementById('tray-live-cue-text');
+  if (!wrap || !txtEl) return;
+  const text = state.mode === 'lesson' && s ? getTeacherCue(s.id, u, ev) : '';
+  if (text === lastLiveCueText) return;
+  lastLiveCueText = text;
+  txtEl.textContent = text;
+  wrap.hidden = !text;
+}
+
+let lastPhU = -1;
+let lastPulsePiece = null;
+function updateLiveReadoutOnly(s, ev, u = 0, pu = 0) {
   const el = document.getElementById('tray-readout-live');
   if (el && state.mode === 'lesson') {
     const html = buildLiveReadout(s, ev);
-    if (html !== runtime.lastReadoutHtml) {
+    const htmlChanged = html !== runtime.lastReadoutHtml;
+    if (htmlChanged) {
       runtime.lastReadoutHtml = html;
       el.innerHTML = html;
       bindCrossHover(el);
     }
+    const now = performance.now();
+    const dCue = runtime.dragCue && runtime.dragCue.until > now ? runtime.dragCue : null;
+    const pulsePiece = dCue ? (dCue.kind === 't' ? 'p0' : dCue.kind === 'c2' ? 'p2' : 'p3') : null;
+    if (htmlChanged || pulsePiece !== lastPulsePiece) {
+      lastPulsePiece = pulsePiece;
+      el.querySelectorAll('.tr-tok[data-piece]').forEach((tok) => {
+        tok.classList.toggle('is-pulsing', Boolean(pulsePiece && tok.dataset.piece === pulsePiece));
+      });
+    }
+  }
+  if (state.mode === 'lesson') {
+    const qPu = Math.round(clamp(pu, 0, 1) * 50) / 50;
+    if (qPu !== lastPhU) {
+      lastPhU = qPu;
+      const actSeg = heroInner.querySelector('.ph-seg.is-active');
+      if (actSeg) actSeg.style.setProperty('--ph-u', qPu.toFixed(2));
+    }
+    if (s.presets) {
+      const k = s.presets.key;
+      const curVal = k === 'lessonT'
+        ? (state.overrideT ?? ev.drawT ?? null)
+        : k === 'lessonC2'
+          ? (state.overrideC2 ?? ev.c2 ?? null)
+          : k === 'lessonC3'
+            ? (state.overrideC3 ?? ev.c3 ?? null)
+            : (state.overrideDegN ?? ev.ghostN ?? null);
+      if (curVal !== null) {
+        heroInner.querySelectorAll('.preset-chip[data-pk]').forEach((b) => {
+          const next = String(Math.abs(curVal - Number(b.dataset.pv)) < 0.01);
+          if (b.getAttribute('aria-pressed') !== next) b.setAttribute('aria-pressed', next);
+        });
+      }
+    }
+    if (s.inlineSlider && document.activeElement?.id !== 'ls-sl') {
+      const sl = heroInner.querySelector('#ls-sl');
+      if (sl) {
+        const cfg = s.inlineSlider;
+        const cur = cfg.key === 'c2' ? (state.overrideC2 ?? ev.c2 ?? state.lessonC2) : (state.overrideDegN ?? ev.ghostN ?? state.lessonDegN);
+        const curStr = String(cur);
+        if (sl.value !== curStr) {
+          sl.value = curStr;
+          const row = sl.previousElementSibling;
+          if (row && row.classList.contains('hero-slider-row')) {
+            const hit = Math.abs(cur - cfg.target) <= cfg.tol;
+            row.children[0].textContent = `${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}`;
+            row.children[1].textContent = hit ? 'Locked right on' : cfg.key === 'c2' ? `tilt = ${(2 * cur).toFixed(2)}` : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`;
+          }
+        }
+      }
+    }
+  }
+  refreshLiveCue(s, u, ev);
+  refreshFocusBar(s);
+}
+
+function getActiveStage() {
+  if (state.mode === 'lesson') {
+    const { s } = getScene();
+    return resolveEffectiveStage(s.notationStage ?? 0, state.labelLens);
+  }
+  return 4;
+}
+
+function buildFocusBarHtml() {
+  const now = performance.now();
+  const dCue = runtime.dragCue && runtime.dragCue.until > now ? runtime.dragCue : null;
+  const pinned = state.pinnedPiece;
+  const parts = [];
+  if (pinned) {
+    const meta = getPieceMeta(pinned, getActiveStage());
+    if (meta) {
+      const inSpace = document.body.classList.contains('in-space');
+      const swCol = inSpace ? meta.spaceColor : meta.color;
+      parts.push(`<span class="focus-chip" style="--fc:${swCol}"><span class="fc-dot"></span><span>Focused: <b>${meta.displayLabel}</b></span><button type="button" class="fc-clear" data-clear-pin="1" title="Clear focus (Esc)">×</button></span>`);
+    }
+  }
+  if (dCue) {
+    const txt = dCue.kind === 't'
+      ? `Dragging on canvas · t = ${dCue.val.toFixed(2)}`
+      : dCue.kind === 'c2'
+        ? `Bending curve on canvas · c₂ = ${dCue.val.toFixed(2)}`
+        : `Twisting curve on canvas · c₃ = ${dCue.val.toFixed(3)}`;
+    parts.push(`<span class="drag-cue-pill">${txt}</span>`);
+  }
+  return parts.join('');
+}
+
+let lastFocusBarHtml = '';
+function refreshFocusBar() {
+  const bar = document.getElementById('tray-focus-bar');
+  if (!bar) return;
+  const html = buildFocusBarHtml();
+  if (html === lastFocusBarHtml) return;
+  lastFocusBarHtml = html;
+  bar.innerHTML = html;
+  bar.hidden = !html;
+  bar.querySelector('[data-clear-pin]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    clearPin();
+  });
+}
+
+function buildStatusRowHtml() {
+  const offCam = !state.followTeacher;
+  if (!state.pausedByUser && !offCam) return '';
+  const bits = [];
+  if (state.pausedByUser) bits.push('<span class="pause-note">Paused while exploring</span>');
+  else if (offCam) bits.push('<span class="pause-note">Free camera</span>');
+  if (offCam) bits.push('<button type="button" class="snap-view-btn" id="btn-snap-view">Snap back to view</button>');
+  return bits.join('');
+}
+
+function refreshStatusRow() {
+  const row = document.getElementById('tray-status-row');
+  if (!row) return;
+  const html = buildStatusRowHtml();
+  row.innerHTML = html;
+  row.hidden = !html;
+  row.querySelector('#btn-snap-view')?.addEventListener('click', () => {
+    setCam('follow');
+    refreshStatusRow();
+  });
+}
+
+function bindEquationTerms(root) {
+  if (!root) return;
+  const eq = root.querySelector('.hero-eq');
+  if (!eq) return;
+  const colored = [...eq.querySelectorAll('span[style*="color"]')];
+  for (const span of colored) {
+    // Only tag the outermost span for a given colored term (avoids nested KaTeX boxes)
+    if (span.parentElement?.closest('.eq-term')) continue;
+    const piece = matchColorToPiece(span.style.color);
+    if (!piece) continue;
+    span.dataset.piece = piece;
+    span.classList.add('eq-term');
+    span.title = 'Hover to highlight · click to pin';
   }
 }
+
+function pulseSliderCue(piece) {
+  runtime.sliderCue = { piece, until: performance.now() + 1150 };
+  syncCrossHighlight();
+}
+
+runtime.onPinChange = () => {
+  refreshFocusBar();
+  syncCrossHighlight();
+};
+runtime.onFocusChange = (focus) => {
+  if (focus) {
+    const meta = getPieceMeta(focus, getActiveStage());
+    if (meta && state.hoverAnchor !== 'inset') {
+      runtime.activeAnchorKey = meta.anchor;
+      runtime.activeAnchorInk = meta.color;
+    }
+  } else if (state.mode === 'lesson') {
+    const { s } = getScene();
+    const ph = s.phrases[clamp(state.lastPhrase, 0, s.phrases.length - 1)];
+    runtime.activeAnchorKey = state.hoverAnchor || ph?.anchor || 'ptA';
+    runtime.activeAnchorInk = ph?.ink || s.accent || INK.p0;
+  }
+  syncCrossHighlight();
+};
 
 const ANCHOR_LABEL_IDS = {
   ptA: 'pt-a',
@@ -218,74 +399,60 @@ function updateTether(anchorKey, inkCol, hideAllFlag = false) {
     const ir = linkedInsetEl.getBoundingClientRect();
     tx = ir.left - 3; ty = ir.top + ir.height * 0.42; toCard = true;
   } else {
-    const lblId = ANCHOR_LABEL_IDS[anchorKey];
-    const lr = lblId ? getLabelRect(lblId) : null;
-    if (lr) {
-      // Snap cleanly to the nearest pill edge (zero line slashing through rockets!)
-      if (lr.left > tr.right + 16) { tx = lr.left - 3; ty = lr.cy; }
-      else if (lr.right < tr.left - 16) { tx = lr.right + 3; ty = lr.cy; }
-      else { tx = lr.cx; ty = lr.cy > tr.bottom ? lr.top - 3 : lr.bottom + 3; }
-      toCard = true;
-    } else {
-      const wp = runtime.anchorPts[anchorKey] || runtime.anchorPts.ptA;
-      if (wp) {
-        const v = wp.clone().project(camera);
-        if (v.z >= -1 && v.z <= 1) {
-          tx = (v.x * 0.5 + 0.5) * window.innerWidth;
-          ty = (-v.y * 0.5 + 0.5) * window.innerHeight;
-        }
+    const wp = runtime.anchorPts[anchorKey] || runtime.anchorPts.ptA;
+    if (wp) {
+      const v = wp.clone().project(camera);
+      if (v.z >= -1 && v.z <= 1) {
+        tx = (v.x * 0.5 + 0.5) * window.innerWidth;
+        ty = (-v.y * 0.5 + 0.5) * window.innerHeight;
       }
     }
   }
   if (tx === null || ty === null) { hideAll(); return; }
-  // Don't draw tether if target sits directly underneath the tray itself
-  if (tx >= tr.left + 8 && tx <= tr.right - 8 && ty >= tr.top + 8 && ty <= tr.bottom - 8) { hideAll(); return; }
-  // Choose nearest clean side of the tray box
-  let sx, sy;
-  if (tx > tr.right + 12) { sx = tr.right; sy = clamp(ty, tr.top + 38, tr.bottom - 26); }
-  else if (tx < tr.left - 12) { sx = tr.left; sy = clamp(ty, tr.top + 38, tr.bottom - 26); }
-  else if (ty > tr.bottom + 12) { sx = clamp(tx, tr.left + 32, tr.right - 32); sy = tr.bottom; }
-  else { sx = clamp(tx, tr.left + 32, tr.right - 32); sy = tr.top; }
 
-  const dx = tx - sx, dy = ty - sy;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 28) { hideAll(); return; }
-  const back = toCard ? 2 : 7;
-  const ex = tx - (dx / dist) * back;
-  const ey = ty - (dy / dist) * back;
-  const cx = (sx + ex) * 0.5;
-  // Clear numeric height tick (tk-h1) cleanly instead of slicing across numbers!
-  let clearLift = 0;
-  if (toCard && anchorKey === 'ptA') {
-    const tk = getLabelRect('tk-h1');
-    if (tk) {
-      const midY = (sy + ey) * 0.5;
-      if (tk.left < Math.max(sx, ex) && tk.right > Math.min(sx, ex) && Math.abs(tk.cy - midY) < 42) {
-        clearLift = -58;
-      }
-    }
-  }
-  const bow = clearLift || (toCard ? -clamp(Math.abs(dx) * 0.08, 12, 34) : (ey > sy ? clamp(Math.abs(dx) * 0.12, 14, 42) : -clamp(Math.abs(dx) * 0.10, 12, 34)));
-  const cy = (sy + ey) * 0.5 + bow;
+  // Avoid slicing across visible axis titles, height ticks, or anchor cards
+  const obstacleIds = toCard
+    ? ['ax-h', 'tk-h4', 'tk-h3', 'tip-true', 'tip-p2', 'tip-p3', 'gap']
+    : ['ax-h', 'tk-h1', 'tk-h2', 'tk-h3', 'tk-h4'];
+  const obstacles = obstacleIds.map((id) => getLabelRect(id)).filter(Boolean);
 
-  tetherPath.setAttribute('d', `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
-  tetherPath.style.stroke = inkCol;
-  tetherPath.style.opacity = toCard ? '0.62' : '0.52';
-  tetherOrigin.setAttribute('cx', sx.toFixed(1));
-  tetherOrigin.setAttribute('cy', sy.toFixed(1));
-  tetherOrigin.style.fill = inkCol;
-  tetherOrigin.style.opacity = '0.78';
-  const ang = Math.atan2(ey - cy, ex - cx) * (180 / Math.PI);
-  tetherArrow.setAttribute('transform', `translate(${ex.toFixed(1)}, ${ey.toFixed(1)}) rotate(${ang.toFixed(1)})`);
-  tetherArrow.style.fill = inkCol;
-  tetherArrow.style.opacity = toCard ? '0.78' : '0';
+  const route = computeTetherRoute({
+    trayRect: tr,
+    targetX: tx,
+    targetY: ty,
+    toCard,
+    obstacles,
+  });
+  if (!route) { hideAll(); return; }
+
+  const inSpace = document.body.classList.contains('in-space');
+  const spaceMap = {
+    '#1e4b85': '#92c0f0', '#7d5a1c': '#e6c57a', '#573a78': '#cdb5ea',
+    '#265c48': '#8ecfb4', '#1a5663': '#8ad0dc', '#8b3626': '#eba08e',
+  };
+  const strokeCol = (inSpace && spaceMap[String(inkCol).toLowerCase()]) || inkCol;
+  const isPinnedOrLit = Boolean(getFocusPiece());
+
+  tetherPath.setAttribute('d', `M ${route.sx.toFixed(1)} ${route.sy.toFixed(1)} Q ${route.cx.toFixed(1)} ${route.cy.toFixed(1)} ${route.ex.toFixed(1)} ${route.ey.toFixed(1)}`);
+  tetherPath.style.stroke = strokeCol;
+  tetherPath.style.opacity = toCard
+    ? (state.hoverAnchor === 'inset' ? '0.56' : '0.34')
+    : (isPinnedOrLit ? '0.52' : (inSpace ? '0.34' : '0.28'));
+  tetherOrigin.setAttribute('cx', route.sx.toFixed(1));
+  tetherOrigin.setAttribute('cy', route.sy.toFixed(1));
+  tetherOrigin.style.fill = strokeCol;
+  tetherOrigin.style.opacity = isPinnedOrLit ? '0.72' : '0.48';
+  tetherArrow.setAttribute('transform', `translate(${route.ex.toFixed(1)}, ${route.ey.toFixed(1)}) rotate(${route.ang.toFixed(1)})`);
+  tetherArrow.style.fill = strokeCol;
+  tetherArrow.style.opacity = toCard ? '0.58' : '0';
   if (toCard) {
     tetherDot.style.opacity = '0';
   } else {
     tetherDot.setAttribute('cx', tx.toFixed(1));
     tetherDot.setAttribute('cy', ty.toFixed(1));
-    tetherDot.style.fill = inkCol;
-    tetherDot.style.opacity = '0.88';
+    tetherDot.setAttribute('r', isPinnedOrLit ? '3.5' : '2.8');
+    tetherDot.style.fill = strokeCol;
+    tetherDot.style.opacity = isPinnedOrLit ? '0.92' : '0.72';
   }
 }
 
@@ -329,7 +496,13 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     }
     if (s.presets) {
       const k = s.presets.key;
-      const curVal = k === 'lessonT' ? state.overrideT : k === 'lessonC2' ? (s.inlineSlider?.key === 'c2' ? state.lessonC2 : state.overrideC2) : k === 'lessonC3' ? state.overrideC3 : (s.inlineSlider?.key === 'degN' ? state.lessonDegN : state.overrideDegN);
+      const curVal = k === 'lessonT'
+        ? state.overrideT
+        : k === 'lessonC2'
+          ? (state.overrideC2 ?? runtime.lastEvSnap?.c2 ?? (s.inlineSlider?.key === 'c2' ? state.lessonC2 : null))
+          : k === 'lessonC3'
+            ? (state.overrideC3 ?? runtime.lastEvSnap?.c3 ?? null)
+            : (state.overrideDegN ?? runtime.lastEvSnap?.ghostN ?? (s.inlineSlider?.key === 'degN' ? state.lessonDegN : null));
       extraHtml += `<div class="tray-presets"><span class="preset-lbl">${s.presets.label} =</span>${
         s.presets.items.map(([lbl, val]) => `<button class="preset-chip" data-pk="${k}" data-pv="${val}" aria-pressed="${curVal !== null && Math.abs(curVal - val) < 0.01}">${lbl}</button>`).join('')
       }</div>`;
@@ -362,7 +535,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     const LAB_HINTS = {
       b03: 'Try Zoom ×10 or ×100 bottom-right anytime to see the path flatten right beside Start.',
       b09: 'Tip: Drag directly on the horizontal time line to slide forward or backward.',
-      b19: 'Toggle Error Band bottom-right anytime to see how tight our guess gets.',
+      b19: 'Error Band is on for this beat — toggle Error Band bottom-right anytime.',
       b20: 'Watch the brass pendulum beside the wave — its gentle swing traces cos(x).',
       b26: 'Turn on Sound or Voice bottom-right anytime while you explore.',
     };
@@ -379,40 +552,46 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       ${readoutHtml ? `<div class="tray-readout" id="tray-readout-live">${readoutHtml}</div>` : ''}
       ${extraHtml}
       ${hintText ? `<div class="lab-hint">${hintText}</div>` : ''}
-      ${state.pausedByUser ? '<div class="pause-note">Paused while exploring — press Play to continue watching.</div>' : ''}
       <div class="hero-why-row">
         <button class="why-toggle" id="btn-why">${state.whyOpen ? 'Hide why' : 'Why?'}</button>
         ${wiBtns}
         ${state.whyOpen ? `<div class="why-box"><b>${s.whyQ}</b>${s.whyA}</div>` : ''}
         ${wiBox}
       </div>`;
+    refreshFocusBar();
+    refreshStatusRow();
     heroInner.querySelectorAll('.ph-seg').forEach((el) => {
       const focusSeg = () => {
         state.hoverAnchor = el.dataset.anchor;
         runtime.activeAnchorKey = el.dataset.anchor;
         runtime.activeAnchorInk = el.dataset.ink || INK.p0;
         if (el.dataset.piece) setHoverPiece(el.dataset.piece);
-        linkedInsetEl.classList.toggle('is-lit', el.dataset.anchor === 'inset');
+        else syncCrossHighlight();
         updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk);
       };
       el.addEventListener('pointerenter', focusSeg);
-      el.addEventListener('click', focusSeg);
+      el.addEventListener('click', (e) => {
+        focusSeg();
+        if (el.dataset.piece) e.stopPropagation();
+      });
       el.addEventListener('pointerleave', () => {
         state.hoverAnchor = null;
-        runtime.activeAnchorKey = activePh.anchor || 'ptA';
-        runtime.activeAnchorInk = activePh.ink || s.accent || INK.p0;
-        setHoverPiece(null);
-        linkedInsetEl.classList.remove('is-lit');
+        if (el.dataset.piece && state.hoverPiece === el.dataset.piece) setHoverPiece(null);
+        else {
+          runtime.activeAnchorKey = activePh.anchor || 'ptA';
+          runtime.activeAnchorInk = activePh.ink || s.accent || INK.p0;
+          syncCrossHighlight();
+        }
         updateTether(runtime.activeAnchorKey, runtime.activeAnchorInk);
       });
     });
     heroInner.querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.pk, v = Number(b.dataset.pv);
       setPlaying(false, true);
-      if (k === 'lessonT') { state.overrideT = v; state.snapCam = true; }
-      else if (k === 'lessonC2') { state.overrideC2 = v; state.lessonC2 = v; }
-      else if (k === 'lessonC3') state.overrideC3 = v;
-      else if (k === 'lessonDegN') { state.overrideDegN = v; state.lessonDegN = v; }
+      if (k === 'lessonT') { state.overrideT = v; state.snapCam = true; pulseSliderCue('p0'); }
+      else if (k === 'lessonC2') { state.overrideC2 = v; state.lessonC2 = v; pulseSliderCue('p2'); }
+      else if (k === 'lessonC3') { state.overrideC3 = v; pulseSliderCue('p3'); }
+      else if (k === 'lessonDegN') { state.overrideDegN = v; state.lessonDegN = v; pulseSliderCue('err'); }
       renderHeroCard(s, phraseIdx);
     }));
     heroInner.querySelector('#btn-why')?.addEventListener('click', () => { state.whyOpen = !state.whyOpen; renderHeroCard(s, phraseIdx); });
@@ -426,8 +605,13 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     }));
     heroInner.querySelector('#ls-sl')?.addEventListener('input', (e) => {
       setPlaying(false, true);
-      if (s.inlineSlider.key === 'c2') { state.lessonC2 = Number(e.target.value); state.overrideC2 = state.lessonC2; }
-      else { state.lessonDegN = Number(e.target.value); state.overrideDegN = state.lessonDegN; }
+      if (s.inlineSlider.key === 'c2') {
+        state.lessonC2 = Number(e.target.value); state.overrideC2 = state.lessonC2;
+        pulseSliderCue('p2');
+      } else {
+        state.lessonDegN = Number(e.target.value); state.overrideDegN = state.lessonDegN;
+        pulseSliderCue('err');
+      }
       renderHeroCard(s, phraseIdx);
       heroInner.querySelector('#ls-sl')?.focus();
     });
@@ -436,9 +620,12 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     }));
     heroInner.querySelector('#exp-n')?.addEventListener('input', (e) => {
       setPlaying(false, true);
-      state.expN = Number(e.target.value); renderHeroCard(s, phraseIdx);
+      state.expN = Number(e.target.value);
+      pulseSliderCue('p2');
+      renderHeroCard(s, phraseIdx);
       heroInner.querySelector('#exp-n')?.focus();
     });
+    bindEquationTerms(heroInner);
     bindCrossHover(heroInner);
     return;
   }
@@ -451,6 +638,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     trayProgFill.classList.remove('is-settle');
     runtime.activeAnchorKey = state.exTask === 0 ? 'forecast' : state.exTask === 1 ? 'altCenter' : 'altPole';
     runtime.activeAnchorInk = state.exTask === 2 ? INK.err : INK.true;
+    refreshLiveCue(null);
     const stepBar = `<div class="hero-stepper">
       <div class="hero-eyebrow" style="margin:0">Example ${state.exTask + 1}/3</div>
       <div class="hero-choices">
@@ -481,7 +669,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
           </div>
           <div class="hero-feedback ${flat ? 'warn' : 'ok'}">${flat ? 'Inflection trap! At a = π/2, cos(a) = 0 so the quadratic term vanishes — T₂ flattens into a pure straight line.' : `Dashed plum shows the stale a = 0 parabola. Shifting center a moves the accurate neighborhood directly to x = ${a.toFixed(2)}.`}</div>
         </div>`;
-      heroInner.querySelector('#sl-cosa')?.addEventListener('input', (e) => { state.cosA = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-cosa')?.focus(); });
+      heroInner.querySelector('#sl-cosa')?.addEventListener('input', (e) => { state.cosA = Number(e.target.value); pulseSliderCue('p0'); renderHeroCard(); heroInner.querySelector('#sl-cosa')?.focus(); });
       heroInner.querySelectorAll('[data-seta]').forEach((b) => b.addEventListener('click', () => { state.cosA = Number(b.dataset.seta); renderHeroCard(); }));
     } else {
       const n = state.geomN, inVal = taylorGeom(0.5, n), outVal = taylorGeom(1.2, n);
@@ -492,8 +680,10 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
           <input class="hero-slider" id="sl-gn" type="range" min="0" max="7" step="1" value="${n}">
           <div class="hero-feedback ${n >= 4 ? 'warn' : ''}">Inside (x = 0.5): <b>${inVal.toFixed(3)}</b> → 2.000.<br>Outside (x = 1.2): <b>${outVal.toFixed(2)}</b> — exploding! At x = 1, 1/0 makes a cliff, stopping our safe window at −1 and +1.</div>
         </div>`;
-      heroInner.querySelector('#sl-gn')?.addEventListener('input', (e) => { state.geomN = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-gn')?.focus(); });
+      heroInner.querySelector('#sl-gn')?.addEventListener('input', (e) => { state.geomN = Number(e.target.value); pulseSliderCue('p2'); renderHeroCard(); heroInner.querySelector('#sl-gn')?.focus(); });
     }
+    bindEquationTerms(heroInner);
+    bindCrossHover(heroInner);
     heroInner.querySelectorAll('[data-ext]').forEach((b) => b.addEventListener('click', () => {
       state.exTask = Number(b.dataset.ext); state.exReveal = false;
       if (!state.followTeacher) setCam(state.exTask === 0 ? 'fan' : 'shore');
@@ -511,6 +701,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
   trayProgFill.classList.remove('is-settle');
   runtime.activeAnchorKey = k < 2 ? 'inset' : k === 2 ? 'altCenter' : 'altProbe';
   runtime.activeAnchorInk = k < 2 ? INK.p2 : INK.err;
+  refreshLiveCue(null);
   const exTabs = `<div class="hero-stepper">
     <div class="hero-eyebrow" style="margin:0">Exercise ${k + 1}/4</div>
     <div class="hero-choices">
@@ -527,7 +718,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
         <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
         ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Watch the <b>Derivative View</b> top-right: pivot P′(t) tangent to eᵗ at (0, 1).</div>`}
       </div>`;
-    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c2 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c2 = Number(e.target.value); pulseSliderCue('p2'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
       state.exOk = Math.abs(state.c2 - 0.5) <= 0.035;
       if (state.exOk) state.exDone[0] = true;
@@ -544,7 +735,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
         <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
         ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Starts broken at <b>c₃ = 0.33</b> (common 1/3 trap!). Watch <b>2nd Derivative View</b> top-right.</div>`}
       </div>`;
-    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c3 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c3 = Number(e.target.value); pulseSliderCue('p3'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
       state.exOk = Math.abs(state.c3 - 1 / 6) <= 0.022;
       if (state.exOk) state.exDone[1] = true;
@@ -560,7 +751,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
         <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Check</button><button class="hero-btn ghost" id="btn-nxt">Next →</button></div>
         ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Not every Taylor term is positive! Flip curvature downward to kiss the peak of cos(x).</div>`}
       </div>`;
-    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.cosC2 = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.cosC2 = Number(e.target.value); pulseSliderCue('p2'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
       state.exOk = Math.abs(state.cosC2 + 0.5) <= 0.04;
       if (state.exOk) state.exDone[2] = true;
@@ -577,7 +768,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
         <div style="display:flex;gap:7px"><button class="hero-btn" id="btn-chk">Pin 0.05 Limit</button></div>
         ${state.exMsg ? `<div class="hero-feedback ${state.exOk ? 'ok' : 'warn'}">${state.exMsg}</div>` : `<div class="hero-feedback">Slide θ to the largest angle where <b>|sin θ − θ| ≤ 0.05</b>. T₃ error right now: <b>${e3.toFixed(4)}</b>.</div>`}
       </div>`;
-    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.sinTheta = Number(e.target.value); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
+    heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.sinTheta = Number(e.target.value); pulseSliderCue('err'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
       state.exOk = th >= 0.60 && th <= 0.72;
       if (state.exOk) state.exDone[3] = true;
@@ -585,6 +776,8 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       renderHeroCard();
     });
   }
+  bindEquationTerms(heroInner);
+  bindCrossHover(heroInner);
   heroInner.querySelectorAll('[data-tk]').forEach((b) => b.addEventListener('click', () => {
     state.taskIdx = Number(b.dataset.tk); state.exMsg = ''; state.exOk = false;
     if (!state.followTeacher) setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
@@ -593,6 +786,41 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
     state.taskIdx = Math.min(3, state.taskIdx + 1); state.exMsg = ''; state.exOk = false;
     if (!state.followTeacher) setCam(state.taskIdx < 2 ? 'plates' : 'shore'); renderHeroCard();
   });
+}
+
+function syncDrawerActiveScene(idx) {
+  const btns = document.querySelectorAll('#script-list .scene-btn[data-jmp]');
+  for (let i = 0; i < btns.length; i++) {
+    const b = btns[i];
+    const active = Number(b.dataset.jmp) === idx && state.mode === 'lesson';
+    if (b.classList.contains('is-active') !== active) b.classList.toggle('is-active', active);
+  }
+}
+
+function jumpToScene(nextIdx) {
+  const idx = clamp(nextIdx, 0, SCENES.length - 1);
+  const sc = SCENES[idx];
+  state.mode = 'lesson';
+  syncModeTabs();
+  clearOverrides();
+  state.elapsed = sc.start + 0.02;
+  state.lastIdx = idx;
+  state.lastPhrase = 0;
+  state.activeWhatIf = null;
+  state.hoverAnchor = null;
+  runtime.lastReadoutHtml = '';
+  lastPhU = -1;
+  if (sc.id === 'b14') state.lessonC2 = 0.5;
+  state.snapCam = true;
+  state.snapSpace = true;
+  if (!state.followTeacher) setCam(sc.cam);
+  const nextTop = `Taylor Series 3D · ${sc.label}`;
+  if (topScene.textContent !== nextTop) topScene.textContent = nextTop;
+  syncDrawerActiveScene(idx);
+  const ev0 = sc.eval ? sc.eval(0) : {};
+  runtime.lastEvSnap = Object.assign({}, runtime.lastEvSnap || {}, ev0);
+  renderHeroCard(sc, 0);
+  refreshLiveCue(sc, 0, ev0);
 }
 
 function renderDrawers() {
@@ -604,10 +832,7 @@ function renderDrawers() {
       <span class="dot" style="background:${s.dot}"></span>
     </button>`).join('');
   document.querySelectorAll('[data-jmp]').forEach((b) => b.addEventListener('click', () => {
-    state.mode = 'lesson'; syncModeTabs();
-    state.elapsed = SCENES[Number(b.dataset.jmp)].start + 0.02; state.lastIdx = -1; state.lastPhrase = -1;
-    state.snapCam = true;
-    renderDrawers();
+    jumpToScene(Number(b.dataset.jmp));
   }));
   document.getElementById('math-drawer-body').innerHTML = [
     ['p0', HEX.p0, 'P_0 = 1', '1.000'],
@@ -695,8 +920,8 @@ document.getElementById('btn-math').addEventListener('click', (e) => {
   e.currentTarget.setAttribute('aria-pressed', String(isOpen));
 });
 btnPlay.addEventListener('click', () => { setPlaying(!state.playing, false); renderHeroCard(); });
-document.getElementById('btn-prev').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.max(0, getScene().idx - 1)].start + 0.02; state.lastIdx = -1; state.snapCam = true; });
-document.getElementById('btn-next').addEventListener('click', () => { clearOverrides(); state.elapsed = SCENES[Math.min(SCENES.length - 1, getScene().idx + 1)].start + 0.02; state.lastIdx = -1; state.snapCam = true; });
+document.getElementById('btn-prev').addEventListener('click', () => { jumpToScene(getScene().idx - 1); });
+document.getElementById('btn-next').addEventListener('click', () => { jumpToScene(getScene().idx + 1); });
 
 
 const scrubEl = document.getElementById('scrub');
@@ -704,8 +929,14 @@ const scrubAt = (cx) => {
   const r = scrubEl.getBoundingClientRect();
   const prevIdx = getScene().idx;
   state.elapsed = clamp((cx - r.left) / r.width, 0, 1) * TOTAL_DUR;
-  state.lastIdx = -1; state.lastPhrase = -1;
-  if (getScene().idx !== prevIdx) state.snapCam = true;
+  const nextIdx = getScene().idx;
+  if (nextIdx !== prevIdx) {
+    state.lastIdx = -1;
+    state.lastPhrase = -1;
+    state.snapCam = true;
+    state.snapSpace = true;
+    syncDrawerActiveScene(nextIdx);
+  }
 };
 scrubEl.addEventListener('pointerdown', (e) => { runtime.scrub = true; scrubEl.setPointerCapture(e.pointerId); scrubAt(e.clientX); });
 scrubEl.addEventListener('pointermove', (e) => { if (runtime.scrub) scrubAt(e.clientX); });
@@ -716,11 +947,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
   if (e.key === 'ArrowRight') document.getElementById('btn-next').click();
   if (e.key === 'ArrowLeft') document.getElementById('btn-prev').click();
+  if (e.key === 'Escape') clearPin();
 });
 window.addEventListener('resize', handleResize);
 
 export {
   setCam, getScene, setPlaying, clearOverrides, applyTrayLayout,
-  updateLiveReadoutOnly, updateTether, renderHeroCard, renderDrawers,
+  updateLiveReadoutOnly, updateTether, renderHeroCard, renderDrawers, syncDrawerActiveScene,
   heroCard, trayProgFill, topScene, scrubFill, scrubDot, timecodeEl, btnPlay,
 };

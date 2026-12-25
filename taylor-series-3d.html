@@ -24,6 +24,7 @@
 <body>
 
 <div id="stage"></div>
+<svg id="leader-layer" aria-hidden="true"></svg>
 <div id="label-layer" aria-hidden="true"></div>
 <svg id="tether-layer" aria-hidden="true">
   <path id="tether-path" d="" />
@@ -74,7 +75,10 @@
       <button class="lens-btn" data-lens="math" aria-pressed="false" title="Show full formal math shorthand anytime">Math</button>
     </div>
   </div>
+  <div class="tray-focus-bar" id="tray-focus-bar" hidden></div>
+  <div class="tray-live-cue" id="tray-live-cue" hidden><span class="cue-dot"></span><span id="tray-live-cue-text"></span></div>
   <div class="hero-card-inner" id="hero-inner"></div>
+  <div class="tray-status-row" id="tray-status-row" hidden></div>
 </aside>
 
 <!-- Crisp HiDPI Warm-Paper Linked Proof Inset (Top-Right) -->

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computePieceWeights, computeCameraGoal, computeCurveDrawRange } from './director.js';
+import {
+  computePieceWeights,
+  computeCameraGoal,
+  computeCurveDrawRange,
+  resolveFocusPiece,
+  getPieceMeta,
+  getInsetLegendPiece,
+  matchColorToPiece,
+  computeTetherRoute,
+} from './director.js';
 
 test('manual hover beats active phrase spotlight, and phrase spotlight beats neutral', () => {
   const hoverHit = computePieceWeights({ activePiece: 'p1', hoverPiece: 'p2', piece: 'p2', base: 0.85 });
@@ -63,3 +72,44 @@ test('Act 2 b03 keeps horizontal stopwatch floor and pole framed instead of crop
   assert.ok(b03.target[1] - halfSpanY < floorY - 1.5, `b03 bottom edge must clear horizontal floor h=0 (floorY=${floorY.toFixed(2)}), got bottom=${(b03.target[1] - halfSpanY).toFixed(2)}`);
   assert.ok(b03.target[1] < 23 + 1.5, `b03 target should stay anchored near A (y=23) without drifting up off the floor, got y=${b03.target[1]}`);
 });
+
+test('resolveFocusPiece prioritizes hover over pinned piece and returns null when neither active', () => {
+  assert.equal(resolveFocusPiece({ hoverPiece: 'p3', pinnedPiece: 'p1' }), 'p3');
+  assert.equal(resolveFocusPiece({ hoverPiece: null, pinnedPiece: 'p2' }), 'p2');
+  assert.equal(resolveFocusPiece({ hoverPiece: null, pinnedPiece: null }), null);
+});
+
+test('getPieceMeta respects notation stage plain-English vs formal labels', () => {
+  assert.equal(getPieceMeta('p2', 1).displayLabel, 'Bent curve');
+  assert.equal(getPieceMeta('p2', 4).displayLabel, 'Curve P₂');
+  assert.equal(getPieceMeta('err', 4).anchor, 'gap');
+  assert.equal(getPieceMeta('unknown', 4), null);
+});
+
+test('getInsetLegendPiece and matchColorToPiece map curves consistently across day and space', () => {
+  assert.equal(getInsetLegendPiece('deriv', 0), 'true');
+  assert.equal(getInsetLegendPiece('deriv', 1), 'p2');
+  assert.equal(getInsetLegendPiece('loupe', 2), 'p2');
+  assert.equal(getInsetLegendPiece('d2', 1), 'p3');
+  assert.equal(getInsetLegendPiece('rem', 0), 'err');
+  assert.equal(matchColorToPiece('#265c48'), 'p2');
+  assert.equal(matchColorToPiece('rgb(38, 92, 72)'), 'p2');
+  assert.equal(matchColorToPiece('#92c0f0'), 'true');
+  assert.equal(matchColorToPiece('#111111'), null);
+});
+
+test('computeTetherRoute arches around blocking axis labels instead of cutting across text', () => {
+  const trayRect = { left: 22, right: 388, top: 88, bottom: 380 };
+  const axH = { left: 600, right: 690, top: 120, bottom: 148, cy: 134 };
+  const route = computeTetherRoute({
+    trayRect,
+    targetX: 1120,
+    targetY: 165,
+    toCard: true,
+    obstacles: [axH],
+  });
+  assert.ok(route, 'route should be computed');
+  const midY = 0.25 * route.sy + 0.5 * route.cy + 0.25 * route.ey;
+  assert.ok(midY < axH.top - 4 || midY > axH.bottom + 4, `tether midpoint y=${midY.toFixed(1)} must clear obstacle [${axH.top}, ${axH.bottom}]`);
+});
+
