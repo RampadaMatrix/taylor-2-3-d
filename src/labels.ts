@@ -2,22 +2,68 @@ import * as THREE from 'three';
 import { clamp } from './config.js';
 import { camera } from './world.js';
 import { state, getFocusPiece, setHoverPiece, togglePinPiece } from './state.js';
+import type { LabelRect, PieceId } from './types.js';
 
 // ============================================================================
 // 5. PROJECTED 3D LABELS (Borderless Editorial Halo Type + Hairline SVG Leaders)
 // ============================================================================
-const labelLayer = document.getElementById('label-layer');
+const labelLayer = document.getElementById('label-layer')!;
 const leaderLayer = document.getElementById('leader-layer');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-const labelPool = new Map();
-const labelState = new Map();
-const smoothPos = new Map();
-const leaderPool = new Map();
+interface PooledLabelEl extends HTMLDivElement {
+  _cls?: string;
+  _accent?: string;
+  _html?: string;
+  _op?: string;
+  _w?: number;
+  _h?: number;
+  _sizeDirty?: boolean;
+}
+
+interface LabelEntryState {
+  x: number;
+  y: number;
+  z: number;
+  ox: number;
+  oy: number;
+  alpha: number;
+  accent: string;
+  piece: string;
+  isFocus: boolean;
+  pinned: boolean;
+  wantsLeader: boolean;
+  rect?: LabelRect;
+}
+
+interface LeaderPair {
+  line: SVGPathElement;
+  ring: SVGCircleElement;
+  dot: SVGCircleElement;
+}
+
+interface ActiveLabelItem {
+  id: string;
+  el: PooledLabelEl;
+  st: LabelEntryState;
+  op: number;
+  ax: number;
+  ay: number;
+  pinned: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const labelPool = new Map<string, PooledLabelEl>();
+const labelState = new Map<string, LabelEntryState>();
+const smoothPos = new Map<string, { x: number; y: number }>();
+const leaderPool = new Map<string, LeaderPair>();
 const _projVec = new THREE.Vector3();
 
 // Map textbook dark inks (for warm paper / coastal sky) -> luminous space twins
-const SPACE_COLOR_MAP = new Map([
+const SPACE_COLOR_MAP = new Map<string, string>([
   ['#1e4b85', '#92c0f0'],
   ['#7d5a1c', '#e6c57a'],
   ['#573a78', '#cdb5ea'],
@@ -30,21 +76,20 @@ const SPACE_COLOR_MAP = new Map([
   ['#141c24', '#edf3fa'],
 ]);
 
-function adaptColorForSpace(hex, inSpace) {
+function adaptColorForSpace(hex: string, inSpace: boolean): string {
   if (!inSpace || !hex) return hex;
-  const key = hex.toLowerCase();
-  return SPACE_COLOR_MAP.get(key) || hex;
+  return SPACE_COLOR_MAP.get(hex.toLowerCase()) || hex;
 }
 
-function adaptHtmlForSpace(html, inSpace) {
+function adaptHtmlForSpace(html: string, inSpace: boolean): string {
   if (!inSpace || !html) return html;
-  return html.replace(/color\s*:\s*(#[0-9a-fA-F]{6})/gi, (_m, c) => {
+  return html.replace(/color\s*:\s*(#[0-9a-fA-F]{6})/gi, (_m, c: string) => {
     const hi = SPACE_COLOR_MAP.get(c.toLowerCase());
     return hi ? `color:${hi}` : _m;
   });
 }
 
-function getOrCreateLeader(id) {
+function getOrCreateLeader(id: string): LeaderPair | undefined {
   let pair = leaderPool.get(id);
   if (!pair && leaderLayer) {
     const line = document.createElementNS(SVG_NS, 'path');
@@ -64,7 +109,7 @@ function getOrCreateLeader(id) {
   return pair;
 }
 
-function beginLabels() {
+function beginLabels(): void {
   for (const el of labelPool.values()) el.dataset.used = '0';
   for (const pair of leaderPool.values()) {
     pair.line.style.display = 'none';
@@ -73,21 +118,39 @@ function beginLabels() {
   }
 }
 
-function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0, oy = 0, alpha = 1, isFocus = false) {
+function putLabel(
+  id: string,
+  worldPos: THREE.Vector3,
+  html: string,
+  cls = '',
+  accent = '',
+  piece: PieceId | '' = '',
+  ox = 0,
+  oy = 0,
+  alpha = 1,
+  isFocus = false
+): void {
   if (alpha <= 0.03) return;
   const inSpace = document.body.classList.contains('in-space');
   let el = labelPool.get(id);
   if (!el) {
-    el = document.createElement('div');
+    el = document.createElement('div') as PooledLabelEl;
     el.className = 'lbl-3d';
     labelLayer.appendChild(el);
     labelPool.set(id, el);
-    el.addEventListener('pointerenter', () => { if (el.dataset.piece) setHoverPiece(el.dataset.piece); });
-    el.addEventListener('pointerleave', () => { if (el.dataset.piece && state.hoverPiece === el.dataset.piece) setHoverPiece(null); });
+    el.addEventListener('pointerenter', () => {
+      const p = el!.dataset.piece as PieceId | '';
+      if (p) setHoverPiece(p);
+    });
+    el.addEventListener('pointerleave', () => {
+      const p = el!.dataset.piece as PieceId | '';
+      if (p && state.hoverPiece === p) setHoverPiece(null);
+    });
     el.addEventListener('click', (e) => {
-      if (!el.dataset.piece) return;
+      const p = el!.dataset.piece as PieceId | '';
+      if (!p) return;
       e.stopPropagation();
-      togglePinPiece(el.dataset.piece);
+      togglePinPiece(p);
     });
   }
   const hasDot = Boolean(accent) && !cls.includes('is-axis') && !cls.includes('is-tick') && !cls.includes('is-mystery');
@@ -133,8 +196,8 @@ function putLabel(id, worldPos, html, cls = '', accent = '', piece = '', ox = 0,
   });
 }
 
-function endLabels() {
-  const active = [];
+function endLabels(): void {
+  const active: ActiveLabelItem[] = [];
   const w = window.innerWidth;
   const h = window.innerHeight;
   const inSpace = document.body.classList.contains('in-space');
@@ -185,7 +248,7 @@ function endLabels() {
         tx = Math.max(tx, ax + el._w * 0.5 + edgeGap);
       }
       tx = clamp(tx, 14 + el._w * 0.5, w - 14 - el._w * 0.5);
-      ty = clamp(ty, 64 + el._h * 0.5, h - 72 - el._h * 0.5);
+      ty = clamp(ty, 64 + (el._h ?? 22) * 0.5, h - 72 - (el._h ?? 22) * 0.5);
     }
     active.push({
       id,
@@ -198,7 +261,7 @@ function endLabels() {
       x: tx,
       y: ty,
       w: el._w,
-      h: el._h,
+      h: el._h ?? 22,
     });
   }
 
@@ -258,6 +321,7 @@ function endLabels() {
     }
     if (showLeader) {
       const pair = getOrCreateLeader(item.id);
+      if (!pair) continue;
       const shoulderDir = isRight ? -1 : 1;
       const shoulderLen = Math.min(11, Math.abs(spanX) * 0.45);
       const sx = ex + shoulderDir * shoulderLen;
@@ -273,27 +337,27 @@ function endLabels() {
       pair.line.setAttribute('d', dPath);
       pair.line.setAttribute('stroke', item.st.accent);
       pair.line.setAttribute('stroke-width', isHot ? '1.3' : '1.0');
-      pair.line.style.opacity = String((strokeOp * item.op).toFixed(3));
+      pair.line.style.opacity = (strokeOp * item.op).toFixed(3);
       pair.line.style.display = '';
 
       pair.ring.setAttribute('cx', item.ax.toFixed(1));
       pair.ring.setAttribute('cy', item.ay.toFixed(1));
       pair.ring.setAttribute('r', isHot ? '6.2' : '4.8');
       pair.ring.setAttribute('stroke', item.st.accent);
-      pair.ring.style.opacity = String(((isDim ? 0.18 : isHot ? 0.72 : 0.48) * item.op).toFixed(3));
+      pair.ring.style.opacity = ((isDim ? 0.18 : isHot ? 0.72 : 0.48) * item.op).toFixed(3);
       pair.ring.style.display = '';
 
       pair.dot.setAttribute('cx', item.ax.toFixed(1));
       pair.dot.setAttribute('cy', item.ay.toFixed(1));
       pair.dot.setAttribute('r', isHot ? '2.9' : '2.2');
       pair.dot.setAttribute('fill', item.st.accent);
-      pair.dot.style.opacity = String(((isDim ? 0.28 : 0.96) * item.op).toFixed(3));
+      pair.dot.style.opacity = ((isDim ? 0.28 : 0.96) * item.op).toFixed(3);
       pair.dot.style.display = '';
     }
   }
 }
 
-function getLabelRect(id) {
+function getLabelRect(id: string): LabelRect | null {
   const el = labelPool.get(id);
   if (!el || el.dataset.used === '0' || el.style.display === 'none') return null;
   const st = labelState.get(id);

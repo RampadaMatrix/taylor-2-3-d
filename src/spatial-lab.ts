@@ -4,9 +4,11 @@ import {
   computeSafeCorridor,
   computeLagrangeBound,
   computePendulumState,
+  type SafeCorridorResult,
 } from './lab-math.js';
 import { scene } from './world.js';
 import { mathRig, Z_MATH, CURVE_T_MIN, CURVE_T_MAX } from './math-rig.js';
+import type { PendulumMode } from './types.js';
 
 // ============================================================================
 // PURE STUDY HELPERS (No complex terrain, no Stack, no CAD Layers clutter):
@@ -29,7 +31,19 @@ corridorGroup.add(corrOuter, corrCore, corrCapL, corrCapR);
 corridorGroup.visible = false;
 mathRig.add(corridorGroup);
 
-function updateSafeCorridor({ visible, deg, c2, c3, alpha = 1 }) {
+function updateSafeCorridor({
+  visible,
+  deg,
+  c2,
+  c3,
+  alpha = 1,
+}: {
+  visible: boolean;
+  deg: number;
+  c2: number;
+  c3: number;
+  alpha?: number;
+}): SafeCorridorResult {
   if (!visible || alpha <= 0.05) { corridorGroup.visible = false; return { lo: 0, hi: 0, width: 0 }; }
   const outer = computeSafeCorridor({ deg, c2, c3, tol: 0.08, tMin: CURVE_T_MIN, tMax: CURVE_T_MAX });
   const inner = computeSafeCorridor({ deg, c2, c3, tol: 0.02, tMin: CURVE_T_MIN, tMax: CURVE_T_MAX });
@@ -57,7 +71,7 @@ function updateSafeCorridor({ visible, deg, c2, c3, alpha = 1 }) {
 const microGridGroup = new THREE.Group();
 const microMat = new THREE.LineBasicMaterial({ color: 0x8be2be, transparent: true, opacity: 0, depthWrite: false });
 {
-  const mPts = [];
+  const mPts: THREE.Vector3[] = [];
   const half = 0.25;
   const step = 0.025;
   for (let d = -half; d <= half + 1e-4; d += step) {
@@ -69,7 +83,7 @@ const microMat = new THREE.LineBasicMaterial({ color: 0x8be2be, transparent: tru
 microGridGroup.visible = false;
 mathRig.add(microGridGroup);
 
-function updateMicroGrid(mag) {
+function updateMicroGrid(mag: number): void {
   const show = mag >= 10;
   microGridGroup.visible = show;
   microMat.opacity = mag >= 100 ? 0.34 : show ? 0.24 : 0;
@@ -80,7 +94,8 @@ const remainderGroup = new THREE.Group();
 const REM_SEGS = 48;
 const remPosArr = new Float32Array(REM_SEGS * 6 * 3);
 const remGeo = new THREE.BufferGeometry();
-remGeo.setAttribute('position', new THREE.BufferAttribute(remPosArr, 3));
+const remPosAttr = new THREE.BufferAttribute(remPosArr, 3);
+remGeo.setAttribute('position', remPosAttr);
 const remMat = new THREE.MeshBasicMaterial({
   color: 0xf08c46, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false,
 });
@@ -91,9 +106,11 @@ const remEdgeMat = new THREE.LineBasicMaterial({ color: 0xffbc7d, transparent: t
 const remHiArr = new Float32Array((REM_SEGS + 1) * 3);
 const remLoArr = new Float32Array((REM_SEGS + 1) * 3);
 const remHiGeo = new THREE.BufferGeometry();
-remHiGeo.setAttribute('position', new THREE.BufferAttribute(remHiArr, 3));
+const remHiAttr = new THREE.BufferAttribute(remHiArr, 3);
+remHiGeo.setAttribute('position', remHiAttr);
 const remLoGeo = new THREE.BufferGeometry();
-remLoGeo.setAttribute('position', new THREE.BufferAttribute(remLoArr, 3));
+const remLoAttr = new THREE.BufferAttribute(remLoArr, 3);
+remLoGeo.setAttribute('position', remLoAttr);
 const remHiLine = new THREE.Line(remHiGeo, remEdgeMat);
 const remLoLine = new THREE.Line(remLoGeo, remEdgeMat);
 remHiLine.frustumCulled = false;
@@ -101,7 +118,8 @@ remLoLine.frustumCulled = false;
 
 const remRibArr = new Float32Array((REM_SEGS + 1) * 2 * 3);
 const remRibGeo = new THREE.BufferGeometry();
-remRibGeo.setAttribute('position', new THREE.BufferAttribute(remRibArr, 3));
+const remRibAttr = new THREE.BufferAttribute(remRibArr, 3);
+remRibGeo.setAttribute('position', remRibAttr);
 const remRibMat = new THREE.LineBasicMaterial({ color: 0xf5ad69, transparent: true, opacity: 0.44, depthWrite: false });
 const remRibs = new THREE.LineSegments(remRibGeo, remRibMat);
 remRibs.frustumCulled = false;
@@ -110,7 +128,25 @@ remainderGroup.add(remMesh, remHiLine, remLoLine, remRibs);
 remainderGroup.visible = false;
 mathRig.add(remainderGroup);
 
-function updateLagrangeFunnel({ visible, deg, drawT, alpha = 1, zOff = Z_MATH - 0.04 }) {
+export interface LagrangeFunnelResult {
+  active: boolean;
+  bound: number;
+  labelPos: THREE.Vector3 | null;
+}
+
+function updateLagrangeFunnel({
+  visible,
+  deg,
+  drawT,
+  alpha = 1,
+  zOff = Z_MATH - 0.04,
+}: {
+  visible: boolean;
+  deg: number;
+  drawT: number;
+  alpha?: number;
+  zOff?: number;
+}): LagrangeFunnelResult {
   if (!visible || Math.abs(drawT) < 0.08 || alpha <= 0.04) {
     remainderGroup.visible = false;
     return { active: false, bound: 0, labelPos: null };
@@ -118,7 +154,7 @@ function updateLagrangeFunnel({ visible, deg, drawT, alpha = 1, zOff = Z_MATH - 
   remainderGroup.visible = true;
   const n = clamp(Math.round(deg), 0, 7);
   const tEnd = drawT;
-  const clampY = (y) => clamp(y, -0.75, 5.25);
+  const clampY = (y: number): number => clamp(y, -0.75, 5.25);
 
   for (let i = 0; i <= REM_SEGS; i++) {
     const t = (i / REM_SEGS) * tEnd;
@@ -154,10 +190,10 @@ function updateLagrangeFunnel({ visible, deg, drawT, alpha = 1, zOff = Z_MATH - 
     remPosArr[o + 12] = tr.x; remPosArr[o + 13] = tr.y; remPosArr[o + 14] = tr.z;
     remPosArr[o + 15] = tl.x; remPosArr[o + 16] = tl.y; remPosArr[o + 17] = tl.z;
   }
-  remGeo.attributes.position.needsUpdate = true;
-  remHiGeo.attributes.position.needsUpdate = true;
-  remLoGeo.attributes.position.needsUpdate = true;
-  remRibGeo.attributes.position.needsUpdate = true;
+  remPosAttr.needsUpdate = true;
+  remHiAttr.needsUpdate = true;
+  remLoAttr.needsUpdate = true;
+  remRibAttr.needsUpdate = true;
   remMat.opacity = 0.22 * alpha;
   remEdgeMat.opacity = 0.88 * alpha;
   remRibMat.opacity = 0.44 * alpha;
@@ -182,7 +218,7 @@ const pPivotCap = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.58, 16
 pPivotCap.rotation.x = Math.PI / 2;
 pPivotCap.position.copy(PEND_PIVOT);
 
-const arcPts = [];
+const arcPts: THREE.Vector3[] = [];
 for (let i = 0; i <= 32; i++) {
   const a = lerp(-1.12, 1.12, i / 32);
   arcPts.push(new THREE.Vector3(PEND_PIVOT.x + Math.sin(a) * PEND_LEN, PEND_PIVOT.y - Math.cos(a) * PEND_LEN, PEND_PIVOT.z - 0.14));
@@ -201,6 +237,7 @@ pBob.position.y = -PEND_LEN;
 pArmPivot.add(pRod, pBob);
 
 const pTraceGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+const pTraceAttr = pTraceGeo.attributes.position as THREE.BufferAttribute;
 const pTraceLine = new THREE.Line(pTraceGeo, new THREE.LineDashedMaterial({ color: 0xf4ce74, transparent: true, opacity: 0.80, dashSize: 0.45, gapSize: 0.32 }));
 pTraceLine.frustumCulled = false;
 
@@ -208,7 +245,23 @@ pendulumGroup.add(pBase, pPivotCap, pArc, pArmPivot, pTraceLine);
 pendulumGroup.visible = false;
 scene.add(pendulumGroup);
 
-function updatePendulumRig({ visible, mode = 'cos', sec = 0, a = 0 }) {
+export interface PendulumRigResult {
+  active: boolean;
+  pivot: THREE.Vector3;
+  angle?: number;
+}
+
+function updatePendulumRig({
+  visible,
+  mode = 'cos',
+  sec = 0,
+  a = 0,
+}: {
+  visible: boolean;
+  mode?: PendulumMode;
+  sec?: number;
+  a?: number;
+}): PendulumRigResult {
   pendulumGroup.visible = visible;
   if (!visible) return { active: false, pivot: PEND_PIVOT };
   const phase = sec * 1.15;
@@ -217,10 +270,10 @@ function updatePendulumRig({ visible, mode = 'cos', sec = 0, a = 0 }) {
   const bobWorld = new THREE.Vector3(PEND_PIVOT.x + st.bobX, PEND_PIVOT.y + st.bobY, PEND_PIVOT.z);
   const targetY = 29 + (mode === 'sin' ? Math.sin(a) : Math.cos(a)) * 5.2;
   const targetX = 10 + a * 4.4;
-  const arr = pTraceGeo.attributes.position.array;
+  const arr = pTraceAttr.array as Float32Array;
   arr[0] = bobWorld.x; arr[1] = bobWorld.y; arr[2] = bobWorld.z;
   arr[3] = targetX; arr[4] = targetY; arr[5] = PAD_Z + 0.5;
-  pTraceGeo.attributes.position.needsUpdate = true;
+  pTraceAttr.needsUpdate = true;
   pTraceLine.computeLineDistances();
   return { active: true, pivot: PEND_PIVOT, angle: st.angle };
 }

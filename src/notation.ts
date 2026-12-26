@@ -1,3 +1,5 @@
+import type { InsetMeta, LabelLens, LabelSpec, PaletteColors, PlateKind } from './types.js';
+
 /**
  * Pure, DOM-free Single-Source Notation Gate.
  *
@@ -10,13 +12,13 @@
  *   Stage 4 · Full Taylor Rigor — eᵗ, ∑, Rₙ, cos(x), (x − a), 1/(1−x)
  */
 
-export const VALID_LENSES = ['auto', 'words', 'math'];
+export const VALID_LENSES: readonly LabelLens[] = ['auto', 'words', 'math'];
 
-export function normalizeLens(lens) {
-  return VALID_LENSES.includes(lens) ? lens : 'auto';
+export function normalizeLens(lens: string): LabelLens {
+  return (VALID_LENSES as readonly string[]).includes(lens) ? (lens as LabelLens) : 'auto';
 }
 
-export function resolveEffectiveStage(beatStage = 0, labelLens = 'auto') {
+export function resolveEffectiveStage(beatStage = 0, labelLens: string = 'auto'): number {
   const s = Math.max(0, Math.min(4, Math.floor(Number(beatStage) || 0)));
   const lens = normalizeLens(labelLens);
   if (lens === 'words') return Math.min(s, 1);
@@ -24,18 +26,18 @@ export function resolveEffectiveStage(beatStage = 0, labelLens = 'auto') {
   return s;
 }
 
-export function getCurveWordName(deg) {
+export function getCurveWordName(deg: number): string {
   return ['Flat guess', 'Straight helper', 'Curved guess', 'Twist guess'][Math.max(0, Math.min(3, deg))];
 }
 
-export function getCurveShortName(stage, deg) {
+export function getCurveShortName(stage: number, deg: number): string {
   const d = Math.max(0, Math.min(3, deg));
   if (stage <= 1) return getCurveWordName(d);
   if (stage === 2) return ['Flat P₀', 'Line P₁', 'Curve P₂', 'Twist P₃'][d];
   return ['P₀', 'P₁', 'P₂', 'P₃'][d];
 }
 
-export function formatAnchorSpec(stage, { compact = false } = {}) {
+export function formatAnchorSpec(stage: number, { compact = false }: { compact?: boolean } = {}): LabelSpec | null {
   if (stage <= 0) return null;
   if (stage === 1) {
     return {
@@ -61,7 +63,7 @@ export function formatAnchorSpec(stage, { compact = false } = {}) {
   };
 }
 
-export function formatAxisSpec(stage, which) {
+export function formatAxisSpec(stage: number, which: 'h' | 't'): LabelSpec | null {
   if (stage <= 0) return null;
   if (which === 'h') {
     return stage <= 1
@@ -73,7 +75,7 @@ export function formatAxisSpec(stage, which) {
     : { kind: 'tex', raw: 't\\;\\text{(s)}' };
 }
 
-export function formatRocketTipSpec(stage, yVal) {
+export function formatRocketTipSpec(stage: number, yVal: number): LabelSpec {
   const num = Number(yVal).toFixed(stage >= 4 ? 3 : 2);
   if (stage <= 1) {
     return { kind: 'html', raw: `<span class="lc-k" style="color:#1e4b85">Actual rocket</span><span class="lc-sep"></span><span class="lc-v">${num} m</span>` };
@@ -84,7 +86,7 @@ export function formatRocketTipSpec(stage, yVal) {
   return { kind: 'tex', raw: `\\textcolor{#1e4b85}{e^{t}} = ${num}` };
 }
 
-export function formatForecastTipSpec(stage, deg, tTip, yVal, hexCol) {
+export function formatForecastTipSpec(stage: number, deg: number, tTip: number, yVal: number, hexCol: string): LabelSpec {
   const d = Math.max(0, Math.min(3, deg));
   const num = Number(yVal).toFixed(2);
   if (stage <= 1) {
@@ -100,7 +102,7 @@ export function formatForecastTipSpec(stage, deg, tTip, yVal, hexCol) {
   };
 }
 
-export function formatAllTipSpec(stage, deg, yVal, hexCol) {
+export function formatAllTipSpec(stage: number, deg: number, yVal: number, hexCol: string): LabelSpec {
   const d = Math.max(0, Math.min(3, deg));
   const num = Number(yVal).toFixed(stage >= 4 ? 3 : 2);
   if (stage <= 1) {
@@ -112,7 +114,7 @@ export function formatAllTipSpec(stage, deg, yVal, hexCol) {
   return { kind: 'tex', raw: `\\textcolor{${hexCol}}{P_{${d}}} = ${num}` };
 }
 
-export function formatGapSpec(stage, delta) {
+export function formatGapSpec(stage: number, delta: number): LabelSpec {
   const num = Number(delta).toFixed(stage >= 3 ? 3 : 2);
   if (stage <= 2) {
     return { kind: 'html', raw: `<span class="lc-k" style="color:#8b3626">Miss</span><span class="lc-sep"></span><span class="lc-v">${num}${stage <= 1 ? ' m' : ''}</span>` };
@@ -120,7 +122,7 @@ export function formatGapSpec(stage, delta) {
   return { kind: 'tex', raw: `\\textcolor{#8b3626}{\\Delta} = ${num}` };
 }
 
-export function formatSlopeLabels(stage) {
+export function formatSlopeLabels(stage: number): { dt: LabelSpec; dh: LabelSpec } {
   if (stage <= 1) {
     return {
       dt: { kind: 'html', raw: '1 s across →' },
@@ -133,14 +135,14 @@ export function formatSlopeLabels(stage) {
   };
 }
 
-export function formatErrorBandSpec(stage, bStr) {
+export function formatErrorBandSpec(stage: number, bStr: string): LabelSpec {
   if (stage <= 1) {
     return { kind: 'html', raw: `<span class="lc-k" style="color:#b05421">Max miss</span><span class="lc-sep"></span><span class="lc-v">≤ ${bStr} m</span>` };
   }
   return { kind: 'tex', raw: `\\textcolor{#b05421}{\\text{error band }\\le ${bStr}}` };
 }
 
-export function formatInsetMeta(kind, stage, colors) {
+export function formatInsetMeta(kind: PlateKind, stage: number, colors: PaletteColors): InsetMeta {
   if (kind === 'loupe') {
     if (stage <= 1) {
       return {
@@ -285,9 +287,9 @@ export function formatInsetMeta(kind, stage, colors) {
  * Returns any forbidden premature symbols found inside a rendered string for the given stage.
  * Used in automated unit tests to guarantee zero notation leaks.
  */
-export function findPrematureSymbols(rawText = '', stage = 0) {
+export function findPrematureSymbols(rawText = '', stage = 0): string[] {
   const s = String(rawText);
-  const hits = [];
+  const hits: string[] = [];
   if (stage <= 1) {
     if (/\bh'\s*\(|\bf'\s*\(|\bf''\s*\(/.test(s)) hits.push("derivative-prime (h'/f')");
     if (/e\^\{?t\}?|eᵗ|e\^x|eˣ/.test(s)) hits.push('exponential (e^t)');

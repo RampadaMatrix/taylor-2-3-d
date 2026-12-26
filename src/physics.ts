@@ -1,5 +1,5 @@
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 /**
  * Pure, DOM-free physics & atmospheric consistency calculations.
@@ -7,7 +7,24 @@ const lerp = (a, b, t) => a + (b - a) * t;
  * nozzle gimbal, and ignition camera shake mathematically coherent.
  */
 
-export function computeAtmosphereState({ cloudLift = 0, useAlt = false } = {}) {
+export interface AtmosphereInput {
+  cloudLift?: number;
+  useAlt?: boolean;
+}
+
+export interface AtmosphereState {
+  spaceBlend: number;
+  starOpacity: number;
+  limbOpacity: number;
+  fogDensity: number;
+  fogColorMix: number;
+  hemiIntensity: number;
+  keyIntensity: number;
+  rimIntensity: number;
+  envIntensity: number;
+}
+
+export function computeAtmosphereState({ cloudLift = 0, useAlt = false }: AtmosphereInput = {}): AtmosphereState {
   const spaceBlend = useAlt ? 1.0 : clamp(cloudLift, 0, 1);
   const smoothSpace = spaceBlend * spaceBlend * (3 - 2 * spaceBlend);
   return {
@@ -23,7 +40,29 @@ export function computeAtmosphereState({ cloudLift = 0, useAlt = false } = {}) {
   };
 }
 
-export function computePlumeState({ altitude = 1, accelFactor = 1, ignited = false, visibility = 1, inSkyMath = false } = {}) {
+export interface PlumeInput {
+  altitude?: number;
+  accelFactor?: number;
+  ignited?: boolean;
+  visibility?: number;
+  inSkyMath?: boolean;
+}
+
+export interface PlumeState {
+  radiusScale: number;
+  lengthScale: number;
+  diamondSharpness: number;
+  coreGlow: number;
+  opacity: number;
+}
+
+export function computePlumeState({
+  altitude = 1,
+  accelFactor = 1,
+  ignited = false,
+  visibility = 1,
+  inSkyMath = false,
+}: PlumeInput = {}): PlumeState {
   if (!ignited || visibility <= 0.01) {
     return { radiusScale: 0.9, lengthScale: 0.05, diamondSharpness: 1, coreGlow: 0, opacity: 0 };
   }
@@ -38,13 +77,13 @@ export function computePlumeState({ altitude = 1, accelFactor = 1, ignited = fal
   return { radiusScale, lengthScale, diamondSharpness, coreGlow, opacity };
 }
 
-export function computeRocketScale(launchU = 0, cloudLift = 0, inSkyMath = false) {
+export function computeRocketScale(launchU = 0, cloudLift = 0, inSkyMath = false): number {
   const padScale = lerp(2.05, 1.94, clamp((launchU - 0.65) / 0.45, 0, 1));
   if (inSkyMath) return lerp(1.94, 0.94, clamp(cloudLift * 1.6, 0, 1));
   return padScale;
 }
 
-export function computeNozzleGimbal(launchU = 0, inSkyMath = false, sec = 0) {
+export function computeNozzleGimbal(launchU = 0, inSkyMath = false, sec = 0): number {
   if (inSkyMath) {
     return Math.sin(sec * 2.2) * 0.012;
   }
@@ -53,7 +92,7 @@ export function computeNozzleGimbal(launchU = 0, inSkyMath = false, sec = 0) {
   return -0.026 * pitchPhase + Math.sin(sec * 10.0) * 0.008 * (launchU < 0.8 ? 1 : 0);
 }
 
-export function computeIgnitionShake(launchU = 0, ignited = false, camDist = 20) {
+export function computeIgnitionShake(launchU = 0, ignited = false, camDist = 20): number {
   if (!ignited || launchU > 0.34) return 0;
   const distFactor = clamp(1 - (camDist - 14) / 48, 0, 1);
   const rampIn = clamp(launchU / 0.03 + 0.35, 0, 1);
@@ -62,7 +101,34 @@ export function computeIgnitionShake(launchU = 0, ignited = false, camDist = 20)
   return trauma * trauma * 0.19;
 }
 
-export function computeSmokeParticle({ frac = 0, uMax = 0, sec = 0, cloudBaseY = 23, baseX = 0, baseY = 0, baseZ = 0 } = {}) {
+export interface SmokeParticleInput {
+  frac?: number;
+  uMax?: number;
+  sec?: number;
+  cloudBaseY?: number;
+  baseX?: number;
+  baseY?: number;
+  baseZ?: number;
+}
+
+export interface SmokeParticleState {
+  x: number;
+  y: number;
+  z: number;
+  size: number;
+  warmMix: number;
+  opacity: number;
+}
+
+export function computeSmokeParticle({
+  frac = 0,
+  uMax = 0,
+  sec = 0,
+  cloudBaseY = 23,
+  baseX = 0,
+  baseY = 0,
+  baseZ = 0,
+}: SmokeParticleInput = {}): SmokeParticleState {
   const age = clamp(1 - frac / Math.max(0.001, uMax), 0, 1);
   const driftX = (0.38 + Math.sin(sec * 0.36 + frac * 8.4) * 0.24) * age * age * 1.35;
   const driftY = age * 0.35;
@@ -82,11 +148,17 @@ export function computeSmokeParticle({ frac = 0, uMax = 0, sec = 0, cloudBaseY =
   };
 }
 
-export function shouldUseTransparent(opacity) {
+export function shouldUseTransparent(opacity: number): boolean {
   return opacity < 0.985;
 }
 
-export function computeLaunchTraceState({ u = 0, launchU = 0, inSkyMath = false } = {}) {
+export interface LaunchTraceInput {
+  u?: number;
+  launchU?: number;
+  inSkyMath?: boolean;
+}
+
+export function computeLaunchTraceState({ u = 0, launchU = 0, inSkyMath = false }: LaunchTraceInput = {}): number {
   const tip = clamp(launchU, 0, 1);
   if (tip <= 0.06) return 0;
   // Smoothly lift the projected line off the metal launchpad mount
@@ -101,4 +173,3 @@ export function computeLaunchTraceState({ u = 0, launchU = 0, inSkyMath = false 
   const headFade = clamp((gapEnd - u) / Math.max(0.001, gapEnd - gapStart), 0, 1);
   return baseFade * headFade;
 }
-

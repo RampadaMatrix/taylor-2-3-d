@@ -30,9 +30,9 @@ test('resolveEffectiveStage respects auto, words, and math lens choices', () => 
 
 test('Stage 1 leaks ZERO formal coordinate, derivative, e^t, or P_n symbols across all label builders', () => {
   const outputs = [
-    formatAnchorSpec(1)?.raw,
-    formatAxisSpec(1, 'h')?.raw,
-    formatAxisSpec(1, 't')?.raw,
+    formatAnchorSpec(1)?.raw ?? '',
+    formatAxisSpec(1, 'h')?.raw ?? '',
+    formatAxisSpec(1, 't')?.raw ?? '',
     formatRocketTipSpec(1, 1.584).raw,
     formatForecastTipSpec(1, 1, 0.46, 1.46, COLORS.p1).raw,
     formatAllTipSpec(1, 0, 1.0, COLORS.p0).raw,
@@ -57,7 +57,7 @@ test('Stage 1 Zoom Box and Leftover Miss insets stay 100% plain English', () => 
 });
 
 test('Stage 4 unlocks full professional Taylor shorthand cleanly', () => {
-  assert.ok(formatAnchorSpec(4).raw.includes('A'));
+  assert.ok(formatAnchorSpec(4)?.raw.includes('A'));
   assert.ok(formatRocketTipSpec(4, 1.584).raw.includes('e^{t}'));
   assert.ok(formatForecastTipSpec(4, 2, 1.5, 3.625, COLORS.p2).raw.includes('P_{2}'));
   assert.ok(formatGapSpec(4, 0.294).raw.includes('\\Delta'));
@@ -65,7 +65,7 @@ test('Stage 4 unlocks full professional Taylor shorthand cleanly', () => {
 });
 
 test('Every curriculum beat declares notationStage and Stage 0-1 beats leak zero premature math', () => {
-  const src = fs.readFileSync(new URL('./curriculum.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../../src/curriculum.ts', import.meta.url), 'utf8');
   const blocks = src.split(/\n  \{\n    id: '/).slice(1);
   assert.equal(blocks.length, 28, `expected 28 guided beats, found ${blocks.length}`);
   for (const blk of blocks) {

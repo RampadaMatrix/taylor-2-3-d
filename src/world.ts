@@ -14,7 +14,7 @@ import {
 // ============================================================================
 // 3. THREE.JS WORLD: SCULPTED COAST, LC-39A PAD COMPLEX & AEROSPACE ROCKET
 // ============================================================================
-const isSoftwareGl = (() => {
+const isSoftwareGl = ((): boolean => {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
     if (!gl) return true;
@@ -28,7 +28,7 @@ const isSoftwareGl = (() => {
   }
 })();
 
-const stageEl = document.getElementById('stage');
+const stageEl = document.getElementById('stage')!;
 const renderer = new THREE.WebGLRenderer({
   antialias: !isSoftwareGl,
   powerPreference: 'high-performance',
@@ -66,8 +66,8 @@ controls.maxDistance = 170;
 controls.target.set(...CAMS.pad.target);
 
 // Selective high-threshold bloom on GPU only (plume core, beacon & flash bead)
-let composer = null;
-let bloomPass = null;
+let composer: EffectComposer | null = null;
+let bloomPass: UnrealBloomPass | null = null;
 if (!isSoftwareGl) {
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
@@ -81,17 +81,17 @@ if (!isSoftwareGl) {
   composer.addPass(new OutputPass());
 }
 
-function renderFrame() {
+function renderFrame(): void {
   if (composer) composer.render();
   else renderer.render(scene, camera);
 }
 
-function afterDraw(cb) {
-  const gl = renderer.getContext();
+function afterDraw(cb: () => void): number {
+  const gl = renderer.getContext() as WebGL2RenderingContext | null;
   if (!gl || !gl.fenceSync) return window.setTimeout(cb, 80);
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
-  const poll = () => {
+  const poll = (): void => {
     const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
     if (status === gl.UNSIGNALED) window.setTimeout(poll, 5);
     else {
@@ -102,7 +102,7 @@ function afterDraw(cb) {
   return window.setTimeout(poll, 5);
 }
 
-function handleResize() {
+function handleResize(): void {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -231,7 +231,7 @@ const starMat = new THREE.ShaderMaterial({
 });
 {
   let sSeed = 31415;
-  const srand = () => { sSeed = (sSeed * 16807) % 2147483647; return (sSeed - 1) / 2147483646; };
+  const srand = (): number => { sSeed = (sSeed * 16807) % 2147483647; return (sSeed - 1) / 2147483646; };
   const nStars = 520;
   const pos = new Float32Array(nStars * 3);
   const sizes = new Float32Array(nStars);
@@ -356,7 +356,7 @@ scene.add(water);
 // Sculpted Coastal Barrier-Island Terrain (strictly flattened under PAD_X/PAD_Z so apron NEVER clips!)
 const shore = new THREE.Group();
 const terrainBumpTex = makeTerrainDetailTex(maxAniso);
-const ridgeMats = [];
+const ridgeMats: THREE.MeshStandardMaterial[] = [];
 {
   const segX = 160, segZ = 34;
   const tGeo = new THREE.PlaneGeometry(460, 92, segX, segZ);
@@ -410,7 +410,15 @@ const ridgeMats = [];
   shore.add(terrainMesh);
 
   // Layered atmospheric coastal headland ridges (aerial perspective gradient — zero flat gray ribbon!)
-  function addHeadlandRidge(zOff, baseY, ampA, ampB, phase, colLow, colHigh) {
+  function addHeadlandRidge(
+    zOff: number,
+    baseY: number,
+    ampA: number,
+    ampB: number,
+    phase: number,
+    colLow: number,
+    colHigh: number
+  ): void {
     const ridgeGeo = new THREE.PlaneGeometry(540, 22, 110, 4);
     const rPos = ridgeGeo.attributes.position;
     const rCol = new Float32Array(rPos.count * 3);
@@ -439,7 +447,7 @@ const ridgeMats = [];
   addHeadlandRidge(-92, 5.2, 8.2, 3.2, 3.7, 0x455864, 0x5c7280);
 
   // Architectural 4-Tier Organic Coastal Pines (subtle bough notches, lean & boreal spruce hues)
-  function sculptBoughGeo(r, h, segs, notchAmp, seedOff) {
+  function sculptBoughGeo(r: number, h: number, segs: number, notchAmp: number, seedOff: number): THREE.ConeGeometry {
     const geo = new THREE.ConeGeometry(r, h, segs, 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -458,9 +466,20 @@ const ridgeMats = [];
     return geo;
   }
 
-  const treeList = [];
+  interface TreeEntry {
+    x: number;
+    y: number;
+    z: number;
+    s: number;
+    sy: number;
+    h: number;
+    rot: number;
+    leanX: number;
+    leanZ: number;
+  }
+  const treeList: TreeEntry[] = [];
   let tSeed = 4219;
-  const trand = () => { tSeed = (tSeed * 16807) % 2147483647; return (tSeed - 1) / 2147483646; };
+  const trand = (): number => { tSeed = (tSeed * 16807) % 2147483647; return (tSeed - 1) / 2147483646; };
   for (let x = -180; x <= 180; x += 2.85) {
     for (let row = 0; row < 4; row++) {
       const z = PAD_Z - 2.6 - row * 4.0 - trand() * 2.8;
@@ -546,7 +565,8 @@ const ridgeMats = [];
   }
   bushGeo.computeVertexNormals();
   const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, envMapIntensity: 0.07, flatShading: true });
-  const bushList = [];
+  interface BushEntry { x: number; y: number; z: number; sx: number; sy: number; h: number }
+  const bushList: BushEntry[] = [];
   for (let x = -95; x <= 95; x += 2.2) {
     if (Math.abs(x - PAD_X) < 9.5) continue;
     if (trand() < 0.28) continue;
@@ -578,7 +598,8 @@ const ridgeMats = [];
   }
   rockGeo.computeVertexNormals();
   const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.04, envMapIntensity: 0.14 });
-  const rockList = [];
+  interface RockEntry { x: number; y: number; z: number; s: number; r: number; h: number }
+  const rockList: RockEntry[] = [];
   for (let x = PAD_X - 24; x <= PAD_X + 24; x += 1.45) {
     const distPad = Math.abs(x - PAD_X);
     if (distPad < 6.85) {
@@ -623,12 +644,12 @@ const whiteTankMat = new THREE.MeshStandardMaterial({ color: 0xdcd9d0, roughness
 const redArmMat = new THREE.MeshStandardMaterial({ color: 0x9c4230, roughness: 0.42, metalness: 0.16 });
 const pipeMat = new THREE.MeshStandardMaterial({ color: 0xbac5cd, roughness: 0.26, metalness: 0.84 });
 const concreteMat = new THREE.MeshStandardMaterial({ color: 0x9d988d, roughness: 0.92, metalness: 0.0 });
-const holdArms = [];
+const holdArms: THREE.Group[] = [];
 
 // Soft procedural radial contact-shadow AO texture grounding all launch-complex structures
-const aoTex = (() => {
+const aoTex = ((): THREE.CanvasTexture => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d')!;
   const gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
   gr.addColorStop(0.0, 'rgba(10, 14, 18, 0.56)');
   gr.addColorStop(0.55, 'rgba(12, 16, 20, 0.26)');
@@ -636,7 +657,7 @@ const aoTex = (() => {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
 })();
-function addContactAO(x, y, z, rx, rz, opacity = 0.65) {
+function addContactAO(x: number, y: number, z: number, rx: number, rz: number, opacity = 0.65): void {
   const m = new THREE.Mesh(
     new THREE.PlaneGeometry(rx, rz),
     new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity, depthWrite: false })
@@ -646,7 +667,7 @@ function addContactAO(x, y, z, rx, rz, opacity = 0.65) {
   padGroup.add(m);
 }
 
-function addStrut(a, b, r, mat, parent) {
+function addStrut(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material, parent: THREE.Object3D): void {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), mat);
@@ -724,7 +745,7 @@ function addStrut(a, b, r, mat, parent) {
 
   // Detailed Fixed Service Structure / Gantry with Real Diagonal X-Bracing & Grated Decks
   const tx = -2.45, tz = -1.35, hw = 0.48, topY = 7.25;
-  const corners = [[-hw, -hw], [hw, -hw], [hw, hw], [-hw, hw]];
+  const corners: Array<[number, number]> = [[-hw, -hw], [hw, -hw], [hw, hw], [-hw, hw]];
   for (const [dx, dz] of corners) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.072, topY, 8), steelMat);
     leg.position.set(tx + dx, 0.5 + topY * 0.5, tz + dz);
@@ -812,8 +833,8 @@ function addStrut(a, b, r, mat, parent) {
 
   // 4 Aviation-Striped Lightning Protection Masts + Overhead Catenary Diverter Cables
   const mastMat = new THREE.MeshStandardMaterial({ map: hazardMastTex, color: 0xffffff, roughness: 0.42, metalness: 0.35 });
-  const mastCoords = [[-5.6, -4.1], [5.6, -4.1], [5.6, 4.1], [-5.6, 4.1]];
-  const mastTips = [];
+  const mastCoords: Array<[number, number]> = [[-5.6, -4.1], [5.6, -4.1], [5.6, 4.1], [-5.6, 4.1]];
+  const mastTips: THREE.Vector3[] = [];
   for (const [lx, lz] of mastCoords) {
     const footing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.62), concreteMat);
     footing.position.set(lx, 0.52, lz);
@@ -857,9 +878,9 @@ scene.add(padGroup);
 // VOLUMETRIC MULTI-ALTITUDE CLOUD DECK
 // ============================================================================
 const cloudTex = makeCloudTex();
-const cloudSprites = [];
+const cloudSprites: THREE.Sprite[] = [];
 {
-  let seed = 77; const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  let seed = 77; const rand = (): number => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
   for (let i = 0; i < 130; i++) {
     const x = -145 + rand() * 290;
     const z = PAD_Z - 64 + rand() * 90;
@@ -1010,7 +1031,7 @@ plumePivot.add(plumeGroup);
 scene.add(rocket);
 
 // Subtle RCS cold-gas attitude puffs
-const rcsPuffs = [];
+const rcsPuffs: THREE.Sprite[] = [];
 for (let i = 0; i < 6; i++) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({
     map: cloudTex, color: 0xeef5fc, transparent: true, depthWrite: false, opacity: 0,
@@ -1032,25 +1053,25 @@ const ghostTrimMat = new THREE.MeshStandardMaterial({
 });
 const ghostRocket = new THREE.Group();
 {
-  const pts = [new THREE.Vector2(0.001,1.62),new THREE.Vector2(0.05,1.48),new THREE.Vector2(0.12,1.28),new THREE.Vector2(0.16,1.05),new THREE.Vector2(0.16,0.16),new THREE.Vector2(0.19,0.04)];
+  const pts = [new THREE.Vector2(0.001, 1.62), new THREE.Vector2(0.05, 1.48), new THREE.Vector2(0.12, 1.28), new THREE.Vector2(0.16, 1.05), new THREE.Vector2(0.16, 0.16), new THREE.Vector2(0.19, 0.04)];
   ghostRocket.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 20), ghostBodyMat));
-  const finS = new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(0.28,-0.08),new THREE.Vector2(0.24,0.18),new THREE.Vector2(0,0.44)]);
+  const finS = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.28, -0.08), new THREE.Vector2(0.24, 0.18), new THREE.Vector2(0, 0.44)]);
   const finG = new THREE.ExtrudeGeometry(finS, { depth: 0.024, bevelEnabled: false }); finG.translate(0.13, 0.02, -0.012);
-  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(finG, ghostTrimMat); f.rotation.y = (i*Math.PI)/2 + Math.PI/4; ghostRocket.add(f); }
+  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(finG, ghostTrimMat); f.rotation.y = (i * Math.PI) / 2 + Math.PI / 4; ghostRocket.add(f); }
   ghostRocket.scale.setScalar(0.88);
 }
 ghostRocket.visible = false;
 scene.add(ghostRocket);
 
 // Pad Deluge Steam & Advected Curved Smoke Trail
-const padSteam = [];
+const padSteam: THREE.Sprite[] = [];
 for (let i = 0; i < 22; i++) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, color: 0xf4eee6, transparent: true, depthWrite: false, opacity: 0 }));
   sp.userData = { phase: i / 22, ang: (i / 22) * Math.PI * 2 };
   scene.add(sp);
   padSteam.push(sp);
 }
-const smokeTrail = [];
+const smokeTrail: THREE.Sprite[] = [];
 for (let i = 0; i < 52; i++) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, color: 0xe6edf4, transparent: true, depthWrite: false, opacity: 0 }));
   sp.userData = { frac: i / 51 };

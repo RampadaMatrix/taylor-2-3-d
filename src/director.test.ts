@@ -80,9 +80,9 @@ test('resolveFocusPiece prioritizes hover over pinned piece and returns null whe
 });
 
 test('getPieceMeta respects notation stage plain-English vs formal labels', () => {
-  assert.equal(getPieceMeta('p2', 1).displayLabel, 'Bent curve');
-  assert.equal(getPieceMeta('p2', 4).displayLabel, 'Curve P₂');
-  assert.equal(getPieceMeta('err', 4).anchor, 'gap');
+  assert.equal(getPieceMeta('p2', 1)?.displayLabel, 'Bent curve');
+  assert.equal(getPieceMeta('p2', 4)?.displayLabel, 'Curve P₂');
+  assert.equal(getPieceMeta('err', 4)?.anchor, 'gap');
   assert.equal(getPieceMeta('unknown', 4), null);
 });
 
@@ -112,4 +112,3 @@ test('computeTetherRoute arches around blocking axis labels instead of cutting a
   const midY = 0.25 * route.sy + 0.5 * route.cy + 0.25 * route.ey;
   assert.ok(midY < axH.top - 4 || midY > axH.bottom + 4, `tether midpoint y=${midY.toFixed(1)} must clear obstacle [${axH.top}, ${axH.bottom}]`);
 });
-

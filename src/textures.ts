@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp } from './config.js';
 
-function makeRng(seedStart) {
+function makeRng(seedStart: number): () => number {
   let s = seedStart;
   return () => {
     s = (s * 16807) % 2147483647;
@@ -9,16 +9,16 @@ function makeRng(seedStart) {
   };
 }
 
-function makeHash2(seedOffset = 0) {
-  return (x, y) => {
+function makeHash2(seedOffset = 0): (x: number, y: number) => number {
+  return (x: number, y: number): number => {
     const n = Math.sin((x + seedOffset) * 127.1 + (y + seedOffset * 0.7) * 311.7) * 43758.5453123;
     return n - Math.floor(n);
   };
 }
 
-function makeNoise2(seedOffset = 0) {
+function makeNoise2(seedOffset = 0): (x: number, y: number) => number {
   const hash = makeHash2(seedOffset);
-  return (x, y) => {
+  return (x: number, y: number): number => {
     const ix = Math.floor(x), iy = Math.floor(y);
     const fx = x - ix, fy = y - iy;
     const ux = fx * fx * (3 - 2 * fx);
@@ -31,7 +31,7 @@ function makeNoise2(seedOffset = 0) {
   };
 }
 
-function fbm(noiseFn, x, y, octaves = 4) {
+function fbm(noiseFn: (x: number, y: number) => number, x: number, y: number, octaves = 4): number {
   let val = 0, amp = 0.5, freq = 1;
   for (let i = 0; i < octaves; i++) {
     val += amp * noiseFn(x * freq, y * freq);
@@ -41,20 +41,34 @@ function fbm(noiseFn, x, y, octaves = 4) {
   return val;
 }
 
+export interface PbrTextureSet {
+  colorTex: THREE.CanvasTexture;
+  roughTex: THREE.CanvasTexture;
+  bumpTex: THREE.CanvasTexture;
+}
+
+function get2dCtx(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Failed to acquire 2D canvas context');
+  return ctx;
+}
+
+type LetterSpacingCtx = CanvasRenderingContext2D & { letterSpacing?: string };
+
 /**
  * High-detail procedural concrete launch pad apron:
  * expansion joints, aggregate grain, blast scorch crater, yellow hazard perimeter,
  * drainage stains, pad markings, plus matched roughness & bump maps.
  */
-export function makePadTextures(maxAniso = 4) {
+export function makePadTextures(maxAniso = 4): PbrTextureSet {
   const s = 1024;
   const scale = s / 512;
   const col = document.createElement('canvas'); col.width = col.height = s;
   const rough = document.createElement('canvas'); rough.width = rough.height = s;
   const bump = document.createElement('canvas'); bump.width = bump.height = s;
-  const cc = col.getContext('2d');
-  const rc = rough.getContext('2d');
-  const bc = bump.getContext('2d');
+  const cc = get2dCtx(col) as LetterSpacingCtx;
+  const rc = get2dCtx(rough);
+  const bc = get2dCtx(bump);
   const rand = makeRng(9012);
 
   cc.fillStyle = '#b4b0a5';
@@ -177,15 +191,15 @@ export function makePadTextures(maxAniso = 4) {
 /**
  * Aerospace rocket hull panel-line, rivet, roll-pattern & thermal soot textures.
  */
-export function makeRocketTextures(maxAniso = 4) {
+export function makeRocketTextures(maxAniso = 4): PbrTextureSet {
   const w = 1024, h = 1024;
   const sc = 2;
   const col = document.createElement('canvas'); col.width = w; col.height = h;
   const bump = document.createElement('canvas'); bump.width = w; bump.height = h;
   const rough = document.createElement('canvas'); rough.width = w; rough.height = h;
-  const cc = col.getContext('2d');
-  const bc = bump.getContext('2d');
-  const rc = rough.getContext('2d');
+  const cc = get2dCtx(col) as LetterSpacingCtx;
+  const bc = get2dCtx(bump);
+  const rc = get2dCtx(rough);
   const rand = makeRng(3311);
 
   cc.fillStyle = '#eae6de';
@@ -287,9 +301,9 @@ export function makeRocketTextures(maxAniso = 4) {
 /**
  * Red-and-white aviation warning stripe texture for lightning protection masts.
  */
-export function makeHazardMastTex(maxAniso = 4) {
+export function makeHazardMastTex(maxAniso = 4): THREE.CanvasTexture {
   const c = document.createElement('canvas'); c.width = 64; c.height = 256;
-  const ctx = c.getContext('2d');
+  const ctx = get2dCtx(c);
   const bands = 8;
   for (let i = 0; i < bands; i++) {
     ctx.fillStyle = i % 2 === 0 ? '#a93a2b' : '#ebe8e1';
@@ -304,10 +318,10 @@ export function makeHazardMastTex(maxAniso = 4) {
 /**
  * Procedural coastal grass / dune sand bump & detail texture.
  */
-export function makeTerrainDetailTex(maxAniso = 4) {
+export function makeTerrainDetailTex(maxAniso = 4): THREE.CanvasTexture {
   const s = 256;
   const c = document.createElement('canvas'); c.width = c.height = s;
-  const ctx = c.getContext('2d');
+  const ctx = get2dCtx(c);
   const noise = makeNoise2(17.3);
   const img = ctx.createImageData(s, s);
   const d = img.data;
@@ -331,10 +345,10 @@ export function makeTerrainDetailTex(maxAniso = 4) {
  * Rich multi-octave turbulent cumulus cloud sprite texture:
  * sunlit cream crown, warm midtone scattering, cool slate-blue flat belly.
  */
-export function makeCloudTex() {
+export function makeCloudTex(): THREE.CanvasTexture {
   const s = 256;
   const c = document.createElement('canvas'); c.width = c.height = s;
-  const ctx = c.getContext('2d');
+  const ctx = get2dCtx(c);
   const img = ctx.createImageData(s, s);
   const d = img.data;
   const n1 = makeNoise2(5.1);
@@ -372,7 +386,7 @@ export function makeCloudTex() {
  * Shared terrain height function (single source of truth for shoreline, dunes,
  * pad apron flattening, trees, scrub bushes & rip-rap boulders!).
  */
-export function terrainHeightAt(x, z, padX = -12, padZ = -72) {
+export function terrainHeightAt(x: number, z: number, padX = -12, padZ = -72): number {
   const dz = padZ - z; // 0 at shoreline, positive moving inland (-z)
   if (dz < -5.8) return -1.8;
 

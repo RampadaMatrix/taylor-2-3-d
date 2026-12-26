@@ -1,9 +1,9 @@
 import { computeErrorToneParams } from './lab-math.js';
 
-let ctx = null;
+let ctx: AudioContext | null = null;
 let lastPing = 0;
 
-function ensureCtx() {
+function ensureCtx(): AudioContext | null {
   if (!ctx && typeof window !== 'undefined') {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (AudioCtx) ctx = new AudioCtx();
@@ -14,7 +14,14 @@ function ensureCtx() {
   return ctx;
 }
 
-export function playErrorTone({ enabled, error = 0, locked = false, force = false }) {
+export interface PlayErrorToneInput {
+  enabled: boolean;
+  error?: number;
+  locked?: boolean;
+  force?: boolean;
+}
+
+export function playErrorTone({ enabled, error = 0, locked = false, force = false }: PlayErrorToneInput): void {
   if (!enabled) return;
   const nowMs = performance.now();
   if (!force && nowMs - lastPing < 95) return;
@@ -25,7 +32,7 @@ export function playErrorTone({ enabled, error = 0, locked = false, force = fals
   const t0 = ac.currentTime;
   const dur = locked ? 0.55 : 0.16;
 
-  for (const [freq, det] of [[baseHz, 0], [harmonyHz, detuneCents]]) {
+  for (const [freq, det] of [[baseHz, 0], [harmonyHz, detuneCents]] as const) {
     const osc = ac.createOscillator();
     const g = ac.createGain();
     osc.type = locked ? 'sine' : 'triangle';
@@ -41,6 +48,6 @@ export function playErrorTone({ enabled, error = 0, locked = false, force = fals
   }
 }
 
-export function unlockAudio() {
+export function unlockAudio(): void {
   ensureCtx();
 }

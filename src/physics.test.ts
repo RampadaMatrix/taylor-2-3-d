@@ -84,4 +84,3 @@ test('launch trace lifts off pad, leaves gap behind exhaust, and connects cleanl
   assert.equal(computeLaunchTraceState({ u: 1.0, launchU: 1.1, inSkyMath: true }), 1);
   assert.equal(computeLaunchTraceState({ u: 0.01, launchU: 1.1, inSkyMath: true }), 0);
 });
-

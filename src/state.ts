@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { CAMS, INK } from './config.js';
 import { resolveFocusPiece } from './director.js';
+import type { AppState, LabelLens, PieceId, RuntimeState } from './types.js';
 
-export const state = {
+export const state: AppState = {
   mode: 'lesson', playing: true, elapsed: 0, lastIdx: -1, lastPhrase: -1,
   whyOpen: false, hoverPiece: null, pinnedPiece: null, hoverAnchor: null, activeWhatIf: null,
   lessonC2: 0.20, lessonDegN: 3, lessonGeomN: 4,
@@ -13,6 +14,7 @@ export const state = {
   camLook: new THREE.Vector3(...CAMS.pad.target),
   camLerp: false,
   snapCam: false,
+  snapSpace: false,
   followTeacher: true,
   // Example 1/3
   exTask: 0, exDeg: 0, exReveal: false, cosA: 0, geomN: 3,
@@ -24,30 +26,32 @@ export const state = {
   zoomMag: 1,
   soundOn: false,
   narrateOn: false,
-  labelLens: (() => {
+  labelLens: ((): LabelLens => {
     try {
       const v = window.localStorage?.getItem('taylor-label-lens');
       return v === 'words' || v === 'math' || v === 'auto' ? v : 'auto';
-    } catch (_) { return 'auto'; }
+    } catch {
+      return 'auto';
+    }
   })(),
 };
 
-export const runtime = {
+export const runtime: RuntimeState = {
   lastEvSnap: { drawT: 0.25, c2: 0.5, c3: 1 / 6, ghostN: 3, altN: 4, altA: 0, plate: null },
   anchorPts: {},
   activeAnchorKey: 'rocket',
   activeAnchorInk: INK.true,
   lastReadoutHtml: '',
   scrub: false,
-  dragCue: null,   // { kind: 't'|'c2'|'c3', val: number, until: number }
-  sliderCue: null, // { piece: string, until: number }
+  dragCue: null,
+  sliderCue: null,
   insetHoverPiece: null,
   onFocusChange: null,
   onPinChange: null,
 };
 
-const texCache = new Map();
-function renderTex(tex, fallback = '') {
+const texCache = new Map<string, string>();
+function renderTex(tex: string, fallback = ''): string {
   if (!window.katex) {
     return fallback || tex.replace(/\\[a-zA-Z]+(\{[^}]*\})?/g, '').replace(/[{}]/g, '');
   }
@@ -58,12 +62,12 @@ function renderTex(tex, fallback = '') {
     if (texCache.size > 500) texCache.clear();
     texCache.set(tex, html);
     return html;
-  } catch (_) {
+  } catch {
     return fallback || tex;
   }
 }
 
-function getFocusPiece() {
+function getFocusPiece(): PieceId | null {
   const now = typeof performance !== 'undefined' ? performance.now() : 0;
   if (runtime.sliderCue && runtime.sliderCue.until > now && !state.hoverPiece && !state.pinnedPiece) {
     return runtime.sliderCue.piece;
@@ -71,11 +75,13 @@ function getFocusPiece() {
   return resolveFocusPiece({ hoverPiece: state.hoverPiece, pinnedPiece: state.pinnedPiece });
 }
 
-function syncCrossHighlight() {
+function syncCrossHighlight(): void {
   if (typeof document === 'undefined') return;
   const focus = getFocusPiece();
   const pinned = state.pinnedPiece;
-  const nodes = document.querySelectorAll('.ph-seg[data-piece], .tr-tok[data-piece], .math-row[data-piece], .eq-term[data-piece], .inset-leg-item[data-piece]');
+  const nodes = document.querySelectorAll<HTMLElement>(
+    '.ph-seg[data-piece], .tr-tok[data-piece], .math-row[data-piece], .eq-term[data-piece], .inset-leg-item[data-piece]'
+  );
   for (const el of nodes) {
     const p = el.dataset.piece;
     if (!p) continue;
@@ -93,7 +99,7 @@ function syncCrossHighlight() {
   }
 }
 
-function setHoverPiece(piece) {
+function setHoverPiece(piece: PieceId | null | undefined): void {
   const next = piece || null;
   if (state.hoverPiece === next) return;
   state.hoverPiece = next;
@@ -101,7 +107,7 @@ function setHoverPiece(piece) {
   if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(getFocusPiece());
 }
 
-function togglePinPiece(piece) {
+function togglePinPiece(piece: PieceId | null | undefined): void {
   const target = piece || null;
   if (!target) return;
   state.pinnedPiece = state.pinnedPiece === target ? null : target;
@@ -110,7 +116,7 @@ function togglePinPiece(piece) {
   if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(getFocusPiece());
 }
 
-function clearPin() {
+function clearPin(): void {
   if (!state.pinnedPiece && !state.hoverPiece) return;
   state.pinnedPiece = null;
   state.hoverPiece = null;
@@ -119,10 +125,10 @@ function clearPin() {
   if (typeof runtime.onFocusChange === 'function') runtime.onFocusChange(null);
 }
 
-function bindCrossHover(root) {
+function bindCrossHover(root: ParentNode | null | undefined): void {
   if (!root) return;
-  root.querySelectorAll('[data-piece]').forEach((el) => {
-    const piece = el.dataset.piece;
+  root.querySelectorAll<HTMLElement>('[data-piece]').forEach((el) => {
+    const piece = el.dataset.piece as PieceId | undefined;
     if (!piece || el.dataset.xhBound === '1') return;
     el.dataset.xhBound = '1';
     el.addEventListener('pointerenter', () => setHoverPiece(piece));
@@ -143,4 +149,3 @@ export {
   renderTex, getFocusPiece, syncCrossHighlight,
   setHoverPiece, togglePinPiece, clearPin, bindCrossHover,
 };
-
