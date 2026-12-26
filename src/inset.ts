@@ -116,15 +116,27 @@ function drawProofPlate(
   insetTitleEl.textContent = meta.title;
   insetSubEl.textContent = meta.sub;
   linkedInsetEl.style.setProperty('--inset-c', meta.acc);
+  const derivMatch = kind === 'deriv'
+    ? evaluateCoeffMatch({ value: c2, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 })
+    : null;
+  const d2Match = kind === 'd2'
+    ? evaluateCoeffMatch({ value: c3, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.022 })
+    : null;
+  const dynamicLineCol = derivMatch
+    ? (derivMatch.exact ? pal.p2 : derivMatch.close ? pal.p0 : pal.err)
+    : d2Match
+      ? (d2Match.exact ? pal.p3 : d2Match.close ? pal.p0 : pal.err)
+      : null;
   const legItems = (kind === 'loupe' && clipFuture) ? meta.legend.slice(0, 2) : meta.legend;
   const legHtml = legItems.map(([col, lbl, dash, fmt], i) => {
+    const swatchCol = (dynamicLineCol && i === 1) ? dynamicLineCol : col;
     const piece = getInsetLegendPiece(kind, i);
     const pAttr = piece ? ` data-piece="${piece}"` : '';
     const isHit = Boolean(focusPiece && piece === focusPiece);
     const isDim = Boolean(focusPiece && piece && piece !== focusPiece);
     const isPin = Boolean(state.pinnedPiece && piece === state.pinnedPiece);
     const cls = `inset-leg-item${piece ? ' is-interactive' : ''}${isHit ? ' is-lit' : ''}${isDim ? ' is-dim' : ''}${isPin ? ' is-pinned' : ''}`;
-    return `<span class="${cls}"${pAttr}><span class="inset-sw" style="background:${dash ? 'transparent' : col};border-top:${dash ? `2px dashed ${col}` : '0'}"></span>${fmt === 'html' ? lbl : renderTex(lbl)}</span>`;
+    return `<span class="${cls}"${pAttr}><span class="inset-sw" style="background:${dash ? 'transparent' : swatchCol};border-top:${dash ? `2px dashed ${swatchCol}` : '0'}"></span>${fmt === 'html' ? lbl : renderTex(lbl)}</span>`;
   }).join('');
   if (insetLegendEl.innerHTML !== legHtml) {
     insetLegendEl.innerHTML = legHtml;
@@ -254,8 +266,8 @@ function drawProofPlate(
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
     plot((t) => 1 + t, d0, d1, y0, y1, refLine, 1.25, [4, 3], 'true');
     plot((t) => Math.exp(t), d0, d1, y0, y1, pal.true, 2.1, [], 'true');
-    const m = evaluateCoeffMatch({ value: c2, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
-    const lineCol = m.exact ? pal.p2 : m.close ? pal.p0 : pal.err;
+    const m = derivMatch!;
+    const lineCol = dynamicLineCol!;
     plot((t) => 1 + 2 * c2 * t, d0, d1, y0, y1, lineCol, 2.3, [], 'p2');
     pinDot(mapX(0, d0, d1), mapY(1, y0, y1), pal.p0, meta.pinLabel, stage <= 1 ? -36 : -52, -4);
     const statusTxt = m.exact ? `\\textcolor{${okCol2}}{\\checkmark\\;\\text{exact}}` : m.close ? `\\textcolor{${pal.p0}}{\\approx\\;\\text{close}}` : '\\text{(target }1.00\\text{)}';
@@ -284,8 +296,8 @@ function drawProofPlate(
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
     plot((t) => 1 + t, d0, d1, y0, y1, refLine, 1.25, [4, 3], 'true');
     plot((t) => Math.exp(t), d0, d1, y0, y1, pal.true, 2.1, [], 'true');
-    const m = evaluateCoeffMatch({ value: c3, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.022 });
-    const lineCol = m.exact ? pal.p3 : m.close ? pal.p0 : pal.err;
+    const m = d2Match!;
+    const lineCol = dynamicLineCol!;
     plot((t) => 1 + 6 * c3 * t, d0, d1, y0, y1, lineCol, 2.3, [], 'p3');
     pinDot(mapX(0, d0, d1), mapY(1, y0, y1), pal.p0, meta.pinLabel, stage <= 1 ? -36 : -52, -4);
     const statusTxt = m.exact ? `\\textcolor{${okCol3}}{\\checkmark\\;3!=6\\;\\text{lock!}}` : m.close ? `\\textcolor{${pal.p0}}{\\approx\\;\\text{close}}` : '\\text{(target }1.00\\text{)}';

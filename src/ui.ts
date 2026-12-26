@@ -476,12 +476,12 @@ function updateTether(anchorKey: AnchorKey, inkCol: string, hideAllFlag = false)
   tetherPath.setAttribute('d', `M ${route.sx.toFixed(1)} ${route.sy.toFixed(1)} Q ${route.cx.toFixed(1)} ${route.cy.toFixed(1)} ${route.ex.toFixed(1)} ${route.ey.toFixed(1)}`);
   tetherPath.style.stroke = strokeCol;
   tetherPath.style.opacity = toCard
-    ? (state.hoverAnchor === 'inset' ? '0.56' : '0.34')
-    : (isPinnedOrLit ? '0.52' : (inSpace ? '0.34' : '0.28'));
+    ? (state.hoverAnchor === 'inset' ? '0.48' : '0.20')
+    : (isPinnedOrLit ? '0.44' : '0.16');
   tetherOrigin.setAttribute('cx', route.sx.toFixed(1));
   tetherOrigin.setAttribute('cy', route.sy.toFixed(1));
   tetherOrigin.style.fill = strokeCol;
-  tetherOrigin.style.opacity = isPinnedOrLit ? '0.72' : '0.48';
+  tetherOrigin.style.opacity = isPinnedOrLit ? '0.62' : '0.28';
   tetherArrow.setAttribute('transform', `translate(${route.ex.toFixed(1)}, ${route.ey.toFixed(1)}) rotate(${route.ang.toFixed(1)})`);
   tetherArrow.style.fill = strokeCol;
   tetherArrow.style.opacity = toCard ? '0.58' : '0';
