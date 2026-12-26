@@ -9,6 +9,7 @@ import { unlockAudio, playErrorTone } from './audio.js';
 import { speakNarration, stopNarration } from './narrator.js';
 import { resolveEffectiveStage } from './notation.js';
 import { getTeacherCue } from './choreography.js';
+import { evaluateCoeffMatch } from './lab-math.js';
 
 function setCam(k) {
   if (k === 'follow') {
@@ -130,12 +131,12 @@ function buildLiveReadout(s, ev) {
   if (s.step === 1) {
     if (s.id === 'b01') return '';
     if (s.id === 'b02b') {
-      return `${tok(`clock ${t.toFixed(2)} s →`, INK.p0, 'p0', true)}${sep(' · ')}${tok(`height ${Math.exp(t).toFixed(2)} m ↑`, INK.true, 'true', true)}`;
+      return `${tok(`past ${t.toFixed(2)} s →`, INK.p0, 'p0', true)}${sep(' · ')}${tok(`height ${Math.exp(t).toFixed(2)} ↑`, INK.true, 'true', true)}${sep(' · ')}${tok('future in fog', INK.p0, 'p0')}`;
     }
-    return `${tok('clock 0 s →', INK.p0, 'p0', true)}${sep(' · ')}${tok('height 1.00 m ↑', INK.true, 'true', true)}`;
+    return `${tok('clock 0 s →', INK.p0, 'p0', true)}${sep(' · ')}${tok('height 1.00 unit ↑', INK.true, 'true', true)}`;
   }
   if (s.step === 2) {
-    return `${tok(`clock ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok('curve looks nearly straight', INK.p2, 'p2', true)}`;
+    return `${tok(`past ${t.toFixed(2)} s`, INK.p0, 'p0', true)}${sep(' → ')}${tok('looks nearly straight · future in fog', INK.p2, 'p2', true)}`;
   }
   if (s.step === 3) {
     if (s.id === 'b05') {
@@ -154,8 +155,11 @@ function buildLiveReadout(s, ev) {
     if (s.id === 'b11a') {
       return `${tok('+1', INK.p0, 'p0', true)}${sep(' , ')}${tok('+3', INK.p2, 'p2', true)}${sep(' , ')}${tok('+5', INK.p3, 'p3', true)}${sep(' → totals ')}${tok('1, 4, 9', INK.true, 'true', true)}`;
     }
-    const c2 = ev.c2 ?? 0.5, ok = Math.abs(c2 - 0.5) < 0.035;
-    return `${tok(stage <= 1 ? `bend dial = ${c2.toFixed(2)}` : `c₂ = ${c2.toFixed(2)}`, INK.p2, 'p2', true)}${sep(' → ')}${tok(`speed tilt = ${(2 * c2).toFixed(2)}`, ok ? INK.p2 : INK.err, 'p2', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
+    const c2 = ev.c2 ?? 0.5;
+    const m2 = evaluateCoeffMatch({ value: c2, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+    const dCol = m2.exact ? INK.p2 : m2.close ? INK.p0 : INK.err;
+    const dTag = m2.exact ? ' (exact)' : m2.close ? ' (close)' : '';
+    return `${tok(stage <= 1 ? `bend dial = ${c2.toFixed(2)}` : `c₂ = ${c2.toFixed(2)}`, INK.p2, 'p2', true)}${sep(' → ')}${tok(`2c₂ = ${m2.deriv.toFixed(2)}${dTag}`, dCol, 'p2', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
   }
   if (s.step === 6) {
     if (s.id === 'b18') {
@@ -165,8 +169,11 @@ function buildLiveReadout(s, ev) {
       const n = ev.ghostN ?? state.lessonDegN, yP = taylorE(1.5, n), yT = Math.exp(1.5), err = Math.abs(yT - yP);
       return `${tok(`n = ${n}`, INK.p2, 'p2', true)}${sep()}${tok(`guess = ${yP.toFixed(4)}`, INK.p2, 'p2')}${sep()}${tok(`miss ${err < 0.001 ? '<0.001' : err.toFixed(3)}`, err < 0.01 ? INK.p2 : INK.err, 'err', true)}`;
     }
-    const c3 = ev.c3 ?? (1 / 6), ok = Math.abs(c3 - 1 / 6) < 0.025;
-    return `${tok(`c₃ = ${c3.toFixed(3)}`, INK.p3, 'p3', true)}${sep(' → ')}${tok(`6 × c₃ = ${(6 * c3).toFixed(2)}`, ok ? INK.p3 : INK.err, 'p3', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
+    const c3 = ev.c3 ?? (1 / 6);
+    const m3 = evaluateCoeffMatch({ value: c3, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.025 });
+    const d3Col = m3.exact ? INK.p3 : m3.close ? INK.p0 : INK.err;
+    const d3Tag = m3.exact ? ' (exact)' : m3.close ? ' (close)' : '';
+    return `${tok(`c₃ = ${c3.toFixed(3)}`, INK.p3, 'p3', true)}${sep(' → ')}${tok(`6 × c₃ = ${m3.deriv.toFixed(2)}${d3Tag}`, d3Col, 'p3', true)}${sep()}${tok('target 1.00', INK.true, 'true')}`;
   }
   if (s.altMode === 'cosSym') {
     const n = ev.altN ?? 4, e2 = Math.abs(Math.cos(2) - taylorCos(2, n, 0));
@@ -174,7 +181,7 @@ function buildLiveReadout(s, ev) {
   }
   if (s.altMode === 'cosShift') {
     const a = ev.altA ?? 0, curv = -Math.cos(a);
-    return `${tok(`start a = ${a.toFixed(2)}`, INK.p0, 'p0', true)}${sep()}${tok(`bend = ${curv.toFixed(2)}`, Math.abs(curv) < 0.14 ? INK.err : INK.p2, 'p2', true)}${sep()}${tok('use (x − a)', INK.true, 'true')}`;
+    return `${tok(`center a = ${a.toFixed(2)}`, INK.p0, 'p0', true)}${sep()}${tok(`f″(a) = ${curv.toFixed(2)}`, Math.abs(curv) < 0.14 ? INK.err : INK.p2, 'p2', true)}${sep()}${tok('recomputed f⁽ᵏ⁾(a)', INK.true, 'true')}`;
   }
   if (s.altMode === 'geomWall') {
     const n = ev.altN ?? state.lessonGeomN;
@@ -254,9 +261,14 @@ function updateLiveReadoutOnly(s, ev, u = 0, pu = 0) {
           sl.value = curStr;
           const row = sl.previousElementSibling;
           if (row && row.classList.contains('hero-slider-row')) {
-            const hit = Math.abs(cur - cfg.target) <= cfg.tol;
             row.children[0].textContent = `${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}`;
-            row.children[1].textContent = hit ? 'Locked right on' : cfg.key === 'c2' ? `tilt = ${(2 * cur).toFixed(2)}` : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`;
+            if (cfg.key === 'c2') {
+              const m = evaluateCoeffMatch({ value: cur, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: cfg.tol });
+              row.children[1].textContent = m.exact ? 'Exact match (2c₂ = 1.00)' : m.close ? `Close (2c₂ = ${m.deriv.toFixed(2)})` : `2c₂ = ${m.deriv.toFixed(2)}`;
+            } else {
+              const hit = Math.abs(cur - cfg.target) <= cfg.tol;
+              row.children[1].textContent = hit ? 'Locked right on' : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`;
+            }
           }
         }
       }
@@ -488,9 +500,14 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       const cur = cfg.key === 'c2'
         ? (state.overrideC2 ?? runtime.lastEvSnap?.c2 ?? state.lessonC2)
         : (state.overrideDegN ?? runtime.lastEvSnap?.ghostN ?? state.lessonDegN);
-      const hit = Math.abs(cur - cfg.target) <= cfg.tol;
+      const mCfg = cfg.key === 'c2'
+        ? evaluateCoeffMatch({ value: cur, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: cfg.tol })
+        : null;
+      const hitLbl = cfg.key === 'c2'
+        ? (mCfg.exact ? 'Exact match (2c₂ = 1.00)' : mCfg.close ? `Close (2c₂ = ${mCfg.deriv.toFixed(2)})` : `2c₂ = ${mCfg.deriv.toFixed(2)}`)
+        : (Math.abs(cur - cfg.target) <= cfg.tol ? 'Locked right on' : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`);
       extraHtml += `<div class="chk-box">
-        <div class="hero-slider-row"><span>${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}</span><span>${hit ? 'Locked right on' : cfg.key === 'c2' ? `tilt = ${(2 * cur).toFixed(2)}` : `miss = ${Math.abs(Math.exp(1.5) - taylorE(1.5, cur)).toFixed(4)}`}</span></div>
+        <div class="hero-slider-row"><span>${cfg.label} = ${cfg.key === 'c2' ? cur.toFixed(2) : cur}</span><span>${hitLbl}</span></div>
         <input class="hero-slider" id="ls-sl" type="range" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" value="${cur}">
       </div>`;
     }
@@ -667,7 +684,7 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
             <button class="hero-chip" data-seta="1.57">Inflection (π/2)</button>
             <button class="hero-chip" data-seta="3.0">Trough (3.0)</button>
           </div>
-          <div class="hero-feedback ${flat ? 'warn' : 'ok'}">${flat ? 'Inflection trap! At a = π/2, cos(a) = 0 so the quadratic term vanishes — T₂ flattens into a pure straight line.' : `Dashed plum shows the stale a = 0 parabola. Shifting center a moves the accurate neighborhood directly to x = ${a.toFixed(2)}.`}</div>
+          <div class="hero-feedback ${flat ? 'warn' : 'ok'}">${flat ? 'Inflection trap! At a = π/2, cos(a) = 0 so the recomputed quadratic term vanishes — T₂ flattens into a straight line while the naive (x → x − a) parabola stays bent!' : `Dashed plum shows a naive x → (x − a) shift that keeps stale f⁽ᵏ⁾(0) coefficients. Recomputing f⁽ᵏ⁾(a) at a = ${a.toFixed(2)} matches both slope and bend locally.`}</div>
         </div>`;
       heroInner.querySelector('#sl-cosa')?.addEventListener('input', (e) => { state.cosA = Number(e.target.value); pulseSliderCue('p0'); renderHeroCard(); heroInner.querySelector('#sl-cosa')?.focus(); });
       heroInner.querySelectorAll('[data-seta]').forEach((b) => b.addEventListener('click', () => { state.cosA = Number(b.dataset.seta); renderHeroCard(); }));
@@ -720,9 +737,16 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       </div>`;
     heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c2 = Number(e.target.value); pulseSliderCue('p2'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
-      state.exOk = Math.abs(state.c2 - 0.5) <= 0.035;
-      if (state.exOk) state.exDone[0] = true;
-      state.exMsg = state.exOk ? 'Exact! Dividing by 2! = 2 gives 2(½) = 1 = f″(0), matching the ½at² triangle.' : `Your slope in f′(t) is 2c₂ = ${(2 * state.c2).toFixed(2)}, but e⁰ = 1. Adjust c₂ until P′ kisses eᵗ.`;
+      const m = evaluateCoeffMatch({ value: state.c2, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+      state.exOk = m.exact;
+      if (m.exact) {
+        state.exDone[0] = true;
+        state.exMsg = 'Exact! Dividing by 2! = 2 gives 2(½) = 1.00 = f″(0), matching the ½at² triangle.';
+      } else if (m.close) {
+        state.exMsg = `Close! Your second derivative is 2c₂ = ${m.deriv.toFixed(2)} (not 1.00 yet). Set c₂ = 0.50 for an exact match.`;
+      } else {
+        state.exMsg = `Your slope in f′(t) is 2c₂ = ${m.deriv.toFixed(2)}, but e⁰ = 1.00. Adjust c₂ until P′ kisses eᵗ.`;
+      }
       renderHeroCard();
     });
   } else if (k === 1) {
@@ -737,9 +761,16 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       </div>`;
     heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.c3 = Number(e.target.value); pulseSliderCue('p3'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
-      state.exOk = Math.abs(state.c3 - 1 / 6) <= 0.022;
-      if (state.exOk) state.exDone[1] = true;
-      state.exMsg = state.exOk ? 'Locked! Dividing by 3! = 6 yields 0.167, cutting remaining error at t = 1.5 to 0.294.' : `Currently 6c₃ = ${(6 * state.c3).toFixed(2)} ≠ 1. Remember differentiating t³ brings down 3×2×1 = 6!`;
+      const m = evaluateCoeffMatch({ value: state.c3, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.022 });
+      state.exOk = m.exact;
+      if (m.exact) {
+        state.exDone[1] = true;
+        state.exMsg = 'Exact! Dividing by 3! = 6 yields 0.167 (6c₃ = 1.00), cutting remaining error at t = 1.5 to 0.294.';
+      } else if (m.close) {
+        state.exMsg = `Close! Your third derivative is 6c₃ = ${m.deriv.toFixed(2)} (not 1.00 yet). Set c₃ = 0.165–0.170 (≈ 1/6) for an exact match.`;
+      } else {
+        state.exMsg = `Currently 6c₃ = ${m.deriv.toFixed(2)} ≠ 1.00. Remember differentiating t³ brings down 3×2×1 = 6!`;
+      }
       renderHeroCard();
     });
   } else if (k === 2) {
@@ -753,9 +784,16 @@ function renderHeroCard(sceneObj = getScene().s, phraseIdx = 0) {
       </div>`;
     heroInner.querySelector('#sl-t')?.addEventListener('input', (e) => { state.cosC2 = Number(e.target.value); pulseSliderCue('p2'); renderHeroCard(); heroInner.querySelector('#sl-t')?.focus(); });
     heroInner.querySelector('#btn-chk')?.addEventListener('click', () => {
-      state.exOk = Math.abs(state.cosC2 + 0.5) <= 0.04;
-      if (state.exOk) state.exDone[2] = true;
-      state.exMsg = state.exOk ? 'Exact! Since cos″(0) = −1, dividing by 2! gives c₂ = −0.50 → T₂(x) = 1 − ½x².' : `At x = 0, cos(x) bends downward (cos″(0) = −1). Your P″(0) = ${(2 * state.cosC2).toFixed(2)}.`;
+      const m = evaluateCoeffMatch({ value: state.cosC2, target: -0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.04 });
+      state.exOk = m.exact;
+      if (m.exact) {
+        state.exDone[2] = true;
+        state.exMsg = 'Exact! Since cos″(0) = −1.00, dividing by 2! gives c₂ = −0.50 → T₂(x) = 1 − ½x².';
+      } else if (m.close) {
+        state.exMsg = `Close! Your P″(0) is ${m.deriv.toFixed(2)} (not −1.00 yet). Set c₂ = −0.50 for an exact match.`;
+      } else {
+        state.exMsg = `At x = 0, cos(x) bends downward (cos″(0) = −1.00). Your P″(0) = ${m.deriv.toFixed(2)}.`;
+      }
       renderHeroCard();
     });
   } else {

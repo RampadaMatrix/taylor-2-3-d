@@ -145,25 +145,87 @@ export function evalB02(u) {
 
 /**
  * Exact Act 1 b02b ("Reading This Picture") choreography:
- *   - Phrase 1 (0..0.50): Clouds lift, snapshots sweep left -> right across the strip.
- *   - Phrase 2 (0.50..1.00): Sweep settles cleanly on a glowing bead showing the
- *     amber drop line (clock) and blue drop line (height).
+ *   - Clouds STAY DOWN over the future (t > 0) so the hidden climb is NEVER spoiled!
+ *   - Phrase 1 (0..0.50): Past observed snapshots (t <= 0) sweep into A(0, 1).
+ *   - Phrase 2 (0.50..1.00): Settles on an observed past bead showing clock ↓ & height ←
+ *     plus the live physical-climb elevator dot on the vertical h-axis.
  */
 export function evalB02b(u) {
   const uC = c01(u);
+  const drawT = mix(-0.72, -0.25, smIO(c01(uC / 0.50)));
   return {
-    launchU: 1.25,
+    launchU: 1.0,
+    arms: 1,
+    ignited: true,
+    cloudLift: 0,
+    unknownFog: true,
+    physBridge: true,
+    axesAlpha: 1,
+    tAxisGrow: 1,
+    showTrue: c01((uC - 0.08) / 0.20),
+    showTrueMinT: -0.78,
+    showTrueMaxT: 0.0,
+    drawT,
+    strobeAlpha: c01((uC - 0.08) / 0.22),
+    focusA: uC < 0.50 ? 0.24 : 0.14,
+    photoFlash: 0,
+    fogQuestionVis: 0,
+  };
+}
+
+/**
+ * Exact Act 2 b03 ("Zooming Way In") choreography:
+ *   - Inspects local straightness on the known pre-cloud approach (t <= 0.08)
+ *     while keeping the future (t > 0) veiled behind clouds.
+ */
+export function evalB03(u) {
+  const uC = c01(u);
+  return {
+    launchU: 1.0,
     arms: 1,
     ignited: true,
     axesAlpha: 1,
     tAxisGrow: 1,
-    cloudLift: smIO(c01(uC / 0.44)),
-    showTrue: c01((uC - 0.14) / 0.24),
-    drawT: mix(0.08, 0.96, smIO(c01((uC - 0.10) / 0.48))),
-    strobeAlpha: c01((uC - 0.10) / 0.22),
-    focusA: uC < 0.50 ? 0.22 : 0.10,
-    photoFlash: 0,
-    fogQuestionVis: 0,
+    cloudLift: 0.06,
+    unknownFog: true,
+    showTrue: 1,
+    showTrueMinT: -0.58,
+    showTrueMaxT: 0.08,
+    drawT: mix(-0.46, -0.14, smIO(c01(uC / 0.78))),
+    strobeAlpha: 0.65,
+    focusA: 0.62,
+    plate: null,
+    plateAlpha: 0,
+  };
+}
+
+/**
+ * Exact Act 2 b04 ("The Big Secret") choreography:
+ *   - Zoom Box stays veiled over t > 0.08 so the future exponential curve is NOT revealed
+ *     before the learner makes their first flat prediction P0 in b05.
+ */
+export function evalB04(u) {
+  const uC = c01(u);
+  return {
+    launchU: 1.0,
+    arms: 1,
+    ignited: true,
+    axesAlpha: 1,
+    tAxisGrow: 1,
+    cloudLift: 0.06,
+    unknownFog: true,
+    showTrue: 1,
+    showTrueMinT: -0.52,
+    showTrueMaxT: 0.08,
+    showP1: c01((uC - 0.30) / 0.30),
+    showP1MinT: -0.45,
+    showP1MaxT: 0.08,
+    drawT: mix(-0.42, -0.12, smIO(c01(uC / 0.72))),
+    strobeAlpha: 0.42,
+    focusA: 0.45,
+    plate: 'loupe',
+    plateAlpha: 1,
+    clipFutureLoupe: true,
   };
 }
 
@@ -388,24 +450,24 @@ export function getTeacherCue(sceneId, u, ev = {}) {
   switch (sceneId) {
     case 'b01':
       if (uC < 0.06) return 'Rocket ready on the pad';
-      if (uC < 0.50) return 'Watching liftoff into the sky…';
+      if (uC < 0.50) return 'Climbing downrange into the sky…';
       if ((ev.fogQuestionVis ?? 0) < 0.15) return 'Entering the cloud deck…';
       return 'Hidden inside thick clouds';
     case 'b02':
       if (uC < 0.40) return 'Framing the last clear moment…';
-      if (uC < 0.52) return 'Snapping photo at 0 s, 1 m';
-      return 'Unfolding stopwatch & height tape…';
+      if (uC < 0.52) return 'Snapping photo · resetting clock to 0 s';
+      return 'Switching to time–height graph…';
     case 'b02b':
-      if (uC < 0.50) return 'Sweeping snapshots left to right…';
-      return 'Reading clock ↓ and height ←';
+      if (uC < 0.50) return 'Mapping climb onto time–height strip…';
+      return 'Future stays hidden · reading past bead';
     case 'b03':
-      return 'Zooming in near the start photo…';
+      return 'Zooming in on the clear approach…';
     case 'b04':
-      return uC < 0.45 ? 'Comparing bend inside Zoom Box' : 'Revealing the first clue';
+      return uC < 0.45 ? 'Peeking inside Zoom Box (future veiled)' : 'Spotting the simple start clue';
     case 'b05':
       return 'Holding a flat level guess at 1 m';
     case 'b06':
-      return uC < 0.36 ? 'Lifting the clouds…' : 'Measuring the gap to P₀';
+      return uC < 0.36 ? 'Lifting the clouds for the first time…' : 'Measuring the gap to P₀';
     case 'b07':
       return uC < 0.48 ? 'Highlighting rise over run step' : 'Extending steady line P₁';
     case 'b08':
@@ -426,16 +488,16 @@ export function getTeacherCue(sceneId, u, ev = {}) {
       return uC < 0.50 ? 'Tracing triangle under speed ramp' : 'Locking half-rectangle area = ½ t²';
     case 'b14': {
       const c2 = ev.c2 ?? 0.5;
-      return Math.abs(c2 - 0.5) < 0.03 ? 'Locked at c₂ = ½ (tiny gap left)' : `Exploring c₂ = ${c2.toFixed(2)}`;
+      return Math.abs(c2 - 0.5) <= 0.005 ? 'Exact lock at c₂ = 0.50 (2c₂ = 1.00)' : `Exploring c₂ = ${c2.toFixed(2)} (2c₂ = ${(2 * c2).toFixed(2)})`;
     }
     case 'b15':
       return uC < 0.50 ? 'Adding cubic twist t³…' : 'Checking gas-pedal seesaw';
     case 'b16':
       if (uC < 0.48) return 'Holding 1/3 trap (overshoots rocket)';
-      return Math.abs((ev.c3 ?? 0) - 1 / 6) < 0.01 ? 'Locked at c₃ = 1/6 (÷ 3!)' : 'Dialing c₃ down from 1/3 → 1/6…';
+      return Math.abs((ev.c3 ?? 0) - 1 / 6) < 0.006 ? 'Locked at c₃ = 1/6 (÷ 3!)' : 'Dialing c₃ down from 1/3 → 1/6…';
     case 'b17':
       if (uC < 0.50) return 'Cubic piece switched off (3.625)';
-      return Math.abs((ev.c3 ?? 0) - 1 / 6) < 0.01 ? 'Restored ÷ 3! = 6' : 'Restoring cubic piece…';
+      return Math.abs((ev.c3 ?? 0) - 1 / 6) < 0.006 ? 'Restored ÷ 3! = 6' : 'Restoring cubic piece…';
     case 'b18':
       return 'Stacking height, speed, push & twist';
     case 'b19': {
@@ -447,7 +509,7 @@ export function getTeacherCue(sceneId, u, ev = {}) {
     case 'b22':
       return `Swinging wave · showing ${ev.altN ?? 2} even terms`;
     case 'b23':
-      return `Sliding center a = ${(ev.altA ?? 0).toFixed(2)}`;
+      return `Recentering at a = ${(ev.altA ?? 0).toFixed(2)} · updating f⁽ᵏ⁾(a)`;
     case 'b24':
     case 'b25':
       return `Testing wall at x = 1 · n = ${ev.altN ?? 4}`;

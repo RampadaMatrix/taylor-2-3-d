@@ -9,6 +9,8 @@ import {
   evalB01,
   evalB02,
   evalB02b,
+  evalB03,
+  evalB04,
   evalB06,
   evalB07,
   evalB11,
@@ -78,12 +80,39 @@ test('b02 never jumps back down to launchU=0.32 near the pad', () => {
   assert.ok(evalB02(0).launchU >= 0.80, 'b02 must open close to the cloud deck capture point');
 });
 
-test('b02b sweeps snapshots in Phrase 1 and settles cleanly for drop-line reading in Phrase 2', () => {
+test('b02b keeps future veiled in fog while sweeping only past observed beads', () => {
   const start = evalB02b(0.10);
   const mid = evalB02b(0.50);
   const end = evalB02b(0.90);
-  assert.ok(mid.drawT > start.drawT + 0.5);
-  assert.ok(Math.abs(end.drawT - 0.96) < 0.02, 'b02b Phrase 2 must pause on a steady glowing bead');
+  assert.equal(start.cloudLift, 0);
+  assert.equal(start.unknownFog, true);
+  assert.equal(start.physBridge, true);
+  assert.ok(start.showTrueMaxT <= 0, `b02b must not reveal future t>0, got ${start.showTrueMaxT}`);
+  assert.ok(mid.drawT > start.drawT);
+  assert.ok(end.drawT <= 0, `b02b drawT must stay in past t<=0, got ${end.drawT}`);
+  assert.equal(end.unknownFog, true);
+});
+
+test('b03 and b04 veil the future behind clouds and b04 clips the Zoom Box', () => {
+  for (const u of [0.1, 0.5, 0.9]) {
+    const e3 = evalB03(u);
+    const e4 = evalB04(u);
+    assert.equal(e3.unknownFog, true);
+    assert.ok(e3.showTrueMaxT <= 0.1, `b03 leaked future true curve: ${e3.showTrueMaxT}`);
+    assert.equal(e4.unknownFog, true);
+    assert.equal(e4.clipFutureLoupe, true);
+    assert.ok(e4.showTrueMaxT <= 0.1, `b04 leaked future true curve: ${e4.showTrueMaxT}`);
+    assert.ok(e4.showP1MaxT <= 0.1, `b04 leaked future P1 line: ${e4.showP1MaxT}`);
+  }
+});
+
+test('curriculum fixes inaccurate launch, smoothness, and shifted-center claims', () => {
+  const curr = fs.readFileSync(new URL('./curriculum.js', import.meta.url), 'utf8');
+  assert.ok(!curr.includes('straight up into the sky'), 'b01 must not claim the curving rocket flies straight up');
+  assert.ok(curr.includes('e^(−1/x²)'), 'b20 must cite the smooth non-analytic counterexample');
+  assert.ok(curr.includes('recompute every derivative'), 'b23 must require recomputing derivatives at a');
+  assert.ok(curr.includes('1/(1 + x²)'), 'b24 must note complex poles limit convergence');
+  assert.ok(!curr.includes('Anything smooth'), 'curriculum must not claim every smooth function equals its Taylor series');
 });
 
 test('b06 and b07 never show a phantom gap brace before the compared curve appears', () => {

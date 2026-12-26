@@ -1,7 +1,7 @@
 import { clamp, lerp, easeIO, easeOut } from './config.js';
 import { state } from './state.js';
 import {
-  evalB01, evalB02, evalB02b, evalB06, evalB07,
+  evalB01, evalB02, evalB02b, evalB03, evalB04, evalB06, evalB07,
   evalB11, evalB12, evalB16, evalB17, evalB19,
 } from './choreography.js';
 
@@ -20,73 +20,60 @@ const SCENES = [
     whyQ: 'Why start with clouds and no equations?',
     whyA: 'Every big idea in math starts with a real human puzzle. Here is ours: once the clouds hide the rocket, how could you still tell where it is?',
     phrases: [
-      { at: 0.00, ink: '#7d5a1c', anchor: 'rocket', piece: 'p0', hl: 'straight up into the sky', text: 'Watch this rocket lift straight up into the sky, steady and calm.' },
+      { at: 0.00, ink: '#7d5a1c', anchor: 'rocket', piece: 'p0', hl: 'arc gently downrange', text: 'Watch this rocket lift off the pad and arc gently downrange into the sky.' },
       { at: 0.50, ink: '#8b3626', anchor: 'rocket', piece: 'true', hl: 'vanishes into thick clouds', text: 'Now it vanishes into thick clouds. Without seeing it, where do you think it is right now?' },
     ],
     eval: (u) => evalB01(u),
   },
   {
-    id: 'b02', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'The Last Clear Photo', sub: 'Stopwatch at 0 s · height tape at 1 m', dot: '#1e4b85', accent: '#1e4b85', cam: 'shore',
-    eq: String.raw`\textcolor{#7d5a1c}{0\text{ s across}}\quad\text{and}\quad\textcolor{#1e4b85}{1\text{ m up}}`,
-    eqWords: String.raw`\textcolor{#7d5a1c}{0\text{ s across}}\quad\text{and}\quad\textcolor{#1e4b85}{1\text{ m up}}`,
-    whyQ: 'Why use a stopwatch and a height tape instead of a formula?',
-    whyA: 'Before math invents shorthand numbers in brackets, it is really just two ordinary tools: a clock telling us how much time passed, and a measuring tape telling us how high the rocket climbed.',
+    id: 'b02', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'The Last Clear Photo', sub: 'Reset clock to 0 s at cloud edge · scale height to 1', dot: '#1e4b85', accent: '#1e4b85', cam: 'shore',
+    eq: String.raw`\textcolor{#7d5a1c}{0\text{ s at cloud edge}}\quad\text{and}\quad\textcolor{#1e4b85}{1\text{ unit height}}`,
+    eqWords: String.raw`\textcolor{#7d5a1c}{0\text{ s at cloud edge}}\quad\text{and}\quad\textcolor{#1e4b85}{1\text{ unit height}}`,
+    whyQ: 'Wait — why is 0 s at the clouds instead of the launch pad?',
+    whyA: 'This is a deliberate shift from sky space into a time–height graph. At the last clear frame entering the clouds, we reset our stopwatch to 0 s and define that altitude as 1 height unit so our math starts right where sight disappears.',
     phrases: [
-      { at: 0.00, ink: '#1e4b85', anchor: 'rocket', piece: 'true', hl: 'one last clear photo', text: 'Before the fog hides everything, our camera catches one last clear photo.' },
-      { at: 0.50, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: '0 s across, 1 m up', text: 'Start our stopwatch right here: 0 s across, 1 m up. That single clear photo is our starting clue.' },
+      { at: 0.00, ink: '#1e4b85', anchor: 'rocket', piece: 'true', hl: 'one last clear photo', text: 'Before the fog hides everything, our camera catches one last clear photo at the cloud boundary.' },
+      { at: 0.50, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'reset our stopwatch to 0 s', text: 'Right here we leave physical sky and switch to a graph: reset our stopwatch to 0 s and call this height 1 unit.' },
     ],
     eval: (u) => evalB02(u),
   },
   {
-    id: 'b02b', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'Reading This Picture', sub: 'How time & height meet at a dot', dot: '#7d5a1c', accent: '#7d5a1c', cam: 'shore',
-    eq: String.raw`\text{across} = \textcolor{#7d5a1c}{\text{time}}\qquad\text{up} = \textcolor{#1e4b85}{\text{height}}`,
-    eqWords: String.raw`\text{across} = \textcolor{#7d5a1c}{\text{time}}\qquad\text{up} = \textcolor{#1e4b85}{\text{height}}`,
-    whyQ: 'Wait—did the rocket fly sideways across the sky?',
-    whyA: 'No! It climbed upward, while our camera clicked a photo every tick of the stopwatch and lined those photos up left to right. Follow the amber line down for the clock, and the blue line left for the height.',
+    id: 'b02b', step: 1, notationStage: 1, raw: 14.4, settle: 3.6, label: 'Reading This Picture', sub: 'Physical height ↑ mapped onto a time–height graph', dot: '#7d5a1c', accent: '#7d5a1c', cam: 'shore',
+    eq: String.raw`\begin{aligned}\text{across} &= \textcolor{#7d5a1c}{\text{time from cloud edge}}\\\text{up} &= \textcolor{#1e4b85}{\text{scaled height}}\end{aligned}`,
+    eqWords: String.raw`\begin{aligned}\text{across} &= \textcolor{#7d5a1c}{\text{time from cloud edge}}\\\text{up} &= \textcolor{#1e4b85}{\text{scaled height}}\end{aligned}`,
+    whyQ: 'Did the rocket really fly sideways across the graph?',
+    whyA: 'No! In physical space the rocket climbed upward past the pad tower, then curved slightly downrange. On this graph, left-to-right measures ONLY time relative to the cloud boundary—negative seconds are the clear climb we already saw, and positive seconds stay hidden behind the clouds.',
     phrases: [
-      { at: 0.00, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'line up snapshots left to right', text: 'Think of this picture as a photo strip: we line up snapshots left to right as the stopwatch ticks.' },
-      { at: 0.50, ink: '#1e4b85', anchor: 'rocket', piece: 'true', hl: 'amber line down, blue line left', text: 'Pick any glowing bead: follow the amber line down for the clock, and the blue line left for the height.' },
+      { at: 0.00, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'left-to-right is time, not sideways sky', text: 'Keep the two worlds distinct: on this chart, left-to-right is time, not sideways sky. Past seconds sit to the left.' },
+      { at: 0.50, ink: '#1e4b85', anchor: 'ptA', piece: 'true', hl: 'future stays hidden in fog', text: 'Pick any clear past bead: amber drops to the clock, blue points left to height—while the future stays hidden in fog.' },
     ],
     eval: (u) => evalB02b(u),
   },
 
   // ── ACT 2: THE SECRET OF UP CLOSE (34s) ───────────────────────────────────
   {
-    id: 'b03', step: 2, notationStage: 1, raw: 12.8, settle: 3.2, label: 'Zooming Way In', sub: 'Every smooth curve turns simple close up', dot: '#1e4b85', accent: '#1e4b85', cam: 'plates',
+    id: 'b03', step: 2, notationStage: 1, raw: 12.8, settle: 3.2, label: 'Zooming Way In', sub: 'Every smooth curve looks nearly straight close up', dot: '#1e4b85', accent: '#1e4b85', cam: 'plates',
     eq: '',
     eqWords: '',
     whyQ: 'Why does zooming in make curves easier?',
-    whyA: 'Stand on Earth and the ground feels flat, even though the planet is a giant sphere. Smooth paths behave the exact same way when you look closely right beside your starting photo.',
+    whyA: 'Stand on Earth and the ground feels flat, even though the planet is a giant sphere. Smooth paths behave the exact same way when you look closely right beside your starting photo—even before you know what happens ahead inside the clouds.',
     phrases: [
       { at: 0.00, ink: '#1e4b85', anchor: 'ptA', piece: 'p0', hl: 'looks flat beneath your feet', text: 'Earth is round, yet right outside your door it looks flat beneath your feet.' },
-      { at: 0.50, ink: '#265c48', anchor: 'ptA', piece: 'p2', hl: 'looks nearly straight', text: 'Smooth paths behave the same way: zoom close enough to our start photo, and the curve looks nearly straight.' },
+      { at: 0.50, ink: '#265c48', anchor: 'ptA', piece: 'p2', hl: 'looks nearly straight', text: 'Look closely at the clear approach into our start photo: zoom in tight, and the curve looks nearly straight.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1,
-      cloudLift: 1.0,
-      showTrue: 1,
-      drawT: lerp(0.18, 0.52, easeIO(clamp(u / 0.80, 0, 1))),
-      strobeAlpha: 0.68,
-      focusA: 0.55, plate: null, plateAlpha: 0,
-    }),
+    eval: (u) => evalB03(u),
   },
   {
-    id: 'b04', step: 2, notationStage: 1, raw: 14.4, settle: 3.6, label: 'The Big Secret', sub: 'One spot hides the path’s habits', dot: '#265c48', accent: '#265c48', cam: 'plates',
+    id: 'b04', step: 2, notationStage: 1, raw: 14.4, settle: 3.6, label: 'The Big Secret', sub: 'One spot hides local clues for what comes next', dot: '#265c48', accent: '#265c48', cam: 'plates',
     eq: String.raw`\text{Close to Start, simple lines work}`,
     eqWords: String.raw`\text{Close to Start, simple lines work}`,
     whyQ: 'What does a Taylor series really do?',
-    whyA: 'Instead of guessing the whole sky at once, it stacks simple building blocks—height, steady speed, gentle bend—one careful clue at a time right from our starting photo.',
+    whyA: 'Instead of guessing the whole hidden sky at once, it stacks simple building blocks—height, steady speed, gentle bend—one careful clue at a time measured right at our starting photo.',
     phrases: [
-      { at: 0.00, ink: '#265c48', anchor: 'inset', piece: 'p1', hl: 'Zoom Box', text: 'Peek inside the Zoom Box top-right: close to our starting photo, the bend almost disappears.' },
-      { at: 0.48, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'one simple clue at a time', text: 'That is our secret weapon: rebuild a tricky path from one clear photo using one simple clue at a time.' },
+      { at: 0.00, ink: '#265c48', anchor: 'inset', piece: 'p1', hl: 'Zoom Box', text: 'Peek inside the Zoom Box top-right: even with the future still hidden, the bend right beside Start almost disappears.' },
+      { at: 0.48, ink: '#7d5a1c', anchor: 'ptA', piece: 'p0', hl: 'one simple clue at a time', text: 'That is our plan: predict the hidden climb ahead using one simple clue at a time from our last clear photo.' },
     ],
-    eval: (u) => ({
-      launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1, cloudLift: 1.0,
-      showTrue: 1, showP1: clamp((u - 0.30) / 0.30, 0, 1),
-      drawT: lerp(0.24, 0.52, easeIO(clamp(u / 0.72, 0, 1))),
-      strobeAlpha: 0.42,
-      focusA: 0.40, plate: 'loupe', plateAlpha: 1,
-    }),
+    eval: (u) => evalB04(u),
   },
 
   // ── ACT 3: GUESS 1 · JUST THE HEIGHT (34s) ────────────────────────────────
@@ -104,7 +91,7 @@ const SCENES = [
     eval: (u) => ({
       launchU: 1.25, arms: 1, ignited: true, axesAlpha: 1, tAxisGrow: 1,
       showP0: 1, drawT: state.overrideT ?? lerp(0.08, 1.35, easeIO(clamp(u / 0.78, 0, 1))),
-      cloudLift: 0.14, showTrue: 0, focusA: 0.30, gapDeg: null,
+      cloudLift: 0.08, unknownFog: true, showTrue: 0, focusA: 0.30, gapDeg: null,
     }),
   },
   {
@@ -115,7 +102,7 @@ const SCENES = [
     whyA: 'P simply stands for Polynomial (a friendly formula made of +, −, and ×). The tiny 0 means it uses zero powers of time—just one constant starting height.',
     presets: { label: 't', key: 'lessonT', items: [['0 s', 0], ['0.5 s', 0.5], ['1.5 s', 1.5]] },
     phrases: [
-      { at: 0.00, ink: '#8b3626', anchor: 'gap', piece: 'err', hl: 'far higher', text: 'Lift the clouds—and look at that huge gap! The real rocket climbed far higher than our flat guess.' },
+      { at: 0.00, ink: '#8b3626', anchor: 'gap', piece: 'err', hl: 'far higher', text: 'Lift the clouds for the first time—and look at that huge gap! The real rocket climbed far higher than our flat guess.' },
       { at: 0.50, ink: '#7d5a1c', anchor: 'forecast', piece: 'p0', hl: 'call it P₀', text: 'We give that flat guess a short nickname: P₀ = 1. Clearly, height alone misses one big fact: it was moving!' },
     ],
     eval: (u) => evalB06(u, state.overrideT),
@@ -360,8 +347,8 @@ const SCENES = [
     id: 'b20', step: 7, notationStage: 4, raw: 14.4, settle: 3.6, label: 'A Swinging Pendulum', sub: 'The exact same recipe traces real waves', dot: '#573a78', accent: '#573a78', cam: 'plates',
     eq: String.raw`\cos(x)`,
     eqWords: String.raw`\text{Swinging wave}`,
-    whyQ: 'Does this trick only work for rockets?',
-    whyA: 'Not at all! Anything smooth—sound waves, light, swinging pendulums, music—can be rebuilt from one snapshot using the exact same Taylor recipe.',
+    whyQ: 'Does this trick work on every smooth function?',
+    whyA: 'Surprisingly, no! Smoothness alone is not enough—a famous counterexample is e^(−1/x²), which is infinitely smooth yet completely flat at x = 0 so its Taylor series stays 0 everywhere. Taylor series only rebuild a function where its leftover remainder shrinks to zero (called real analytic), such as eˣ, sin(x), and cos(x).',
     altMode: 'cosSym',
     phrases: [
       { at: 0.00, ink: '#7d5a1c', anchor: 'altCenter', piece: 'p0', hl: 'brass pendulum', text: 'This recipe is not just for rockets. Watch this brass pendulum trace a smooth wave, cos(x).' },
@@ -396,15 +383,15 @@ const SCENES = [
     eval: (u) => ({ launchU: 1.25, arms: 1, ignited: true, cloudLift: 1.0, altN: u < 0.35 ? 2 : u < 0.68 ? 4 : 6, plate: 'cosrem', plateAlpha: 1 }),
   },
   {
-    id: 'b23', step: 7, notationStage: 4, raw: 14.4, settle: 3.6, label: 'Pick Any Starting Point', sub: 'Slide center a using (x − a)', dot: '#7d5a1c', accent: '#7d5a1c', cam: 'shore',
+    id: 'b23', step: 7, notationStage: 4, raw: 14.4, settle: 3.6, label: 'Pick Any Starting Point', sub: 'Use (x − a) AND recompute derivatives at a', dot: '#7d5a1c', accent: '#7d5a1c', cam: 'shore',
     eq: String.raw`T_n(x) = \sum_{k=0}^{n} \frac{f^{(k)}(\textcolor{#7d5a1c}{a})}{k!}\,(x - \textcolor{#7d5a1c}{a})^k`,
-    eqWords: String.raw`\text{Measure distance from any chosen photo spot}`,
-    whyQ: 'What if our clear photo was NOT taken at x = 0?',
-    whyA: 'No problem! Just measure distance from wherever you stood: replace x with (x − a). Now the sharp accurate window slides right over your favorite spot.',
+    eqWords: String.raw`\text{Shift to }a\text{ and re-measure height, slope, and bend at }a`,
+    whyQ: 'Can I just replace x with (x − a) in my old formula?',
+    whyA: 'No! Replacing x with (x − a) alone only slides the old shape sideways (dashed curve). To match cos(x) near a new center a, you must ALSO recompute every derivative coefficient f⁽ᵏ⁾(a) at a—for instance at a = π/2, cos(π/2) = 0 and the curvature −cos(π/2) vanishes!',
     altMode: 'cosShift',
     phrases: [
-      { at: 0.00, ink: '#7d5a1c', anchor: 'altCenter', piece: 'p0', hl: 'replace x with (x − a)', text: 'Do not want to start at 0? Simply replace x with (x − a) to slide our sweet spot along the wave.' },
-      { at: 0.50, ink: '#8b3626', anchor: 'altCenter', piece: 'err', hl: 'turns straight at π/2', text: 'Watch right at the halfway crossing π/2: the wave briefly stops bending, so our guess turns straight before flipping upward!' },
+      { at: 0.00, ink: '#7d5a1c', anchor: 'altCenter', piece: 'p0', hl: 'recompute every derivative at a', text: 'To start at a new center a, shift to (x − a) and recompute every derivative at a—just replacing x alone only slides the old parabola.' },
+      { at: 0.50, ink: '#8b3626', anchor: 'altCenter', piece: 'err', hl: 'turns straight at π/2', text: 'Watch at π/2: because the recomputed curvature −cos(π/2) is zero, our guess turns straight while the stale shifted parabola stays bent!' },
     ],
     eval: (u) => ({ launchU: 1.25, arms: 1, ignited: true, cloudLift: 1.0, altA: lerp(0, 2.6, easeIO(u)), plate: null, plateAlpha: 0 }),
   },
@@ -415,7 +402,7 @@ const SCENES = [
     eq: String.raw`\frac{1}{1 - x} = 1 + x + x^2 + \cdots`,
     eqWords: String.raw`\text{A wall at }1\text{ where dividing by }0\text{ breaks}`,
     whyQ: 'Why does guessing fail here when it worked everywhere for rockets and waves?',
-    whyA: 'Plug in x = 1 and you get 1/0—a mathematical cliff! No stack of smooth powers can jump straight over an infinite wall.',
+    whyA: 'Plug in x = 1 and you get 1/0—a mathematical cliff! No polynomial can cross an infinite pole. Even smoother functions with no real cliff—like 1/(1 + x²)—can hit hidden poles in the complex plane and still stop converging outside (−1, 1).',
     altMode: 'geomWall',
     phrases: [
       { at: 0.00, ink: '#8b3626', anchor: 'altPole', piece: 'err', hl: '1 divided by 0', text: 'Now test one honest surprise: 1/(1 − x). At x = 1, the bottom hits zero—1 divided by 0 shoots straight up a cliff!' },
@@ -442,7 +429,7 @@ const SCENES = [
     eq: String.raw`T_n(x) = \sum_{k=0}^{n} \frac{f^{(k)}(0)}{k!}\,x^k`,
     eqWords: String.raw`\text{One clear snapshot rebuilds a curve}`,
     whyQ: 'What is the one sentence to take with you forever?',
-    whyA: 'One clear snapshot—height, speed, push, twist—can rebuild almost any smooth curve in nature, right up to its nearest cliff.',
+    whyA: 'One clear snapshot—height, speed, push, twist—rebuilds an analytic function wherever its leftover remainder vanishes, not just any smooth curve. Check both the remainder and nearby cliffs (even in the complex plane) to know where the recipe truly holds.',
     altMode: 'explorer',
     inlineExplorer: true,
     phrases: [

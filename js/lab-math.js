@@ -224,5 +224,24 @@ export function computePendulumState({ mode = 'cos', x = 0, length = 3.6 }) {
     projY: mode === 'sin' ? Math.sin(x) : Math.cos(x),
   };
 }
-
-
+/**
+ * Evaluates a learner's tuned polynomial coefficient honestly against its exact target.
+ * Distinguishes 'exact' (true mathematical match within slider precision) from 'close'
+ * (near the target, never mislabeled as an exact match) and 'off', always returning
+ * the exact resulting derivative derivFactor * value (e.g. 2*c2 = 0.94 when c2 = 0.47).
+ */
+export function evaluateCoeffMatch({
+  value = 0,
+  target = 0.5,
+  derivFactor = 2,
+  exactTol = 0.005,
+  closeTol = 0.035,
+} = {}) {
+  const err = Math.abs(value - target);
+  const deriv = derivFactor * value;
+  const targetDeriv = derivFactor * target;
+  const exact = err <= exactTol + 1e-9;
+  const close = !exact && err <= closeTol + 1e-9;
+  const status = exact ? 'exact' : close ? 'close' : 'off';
+  return { status, exact, close, err, deriv, targetDeriv };
+}

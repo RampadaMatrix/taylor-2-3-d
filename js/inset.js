@@ -1,4 +1,5 @@
 import { INK, clamp, lerp, taylorE, taylorCos, taylorSin, taylorGeom } from './config.js';
+import { evaluateCoeffMatch } from './lab-math.js';
 import { renderTex, state, setHoverPiece, togglePinPiece, bindCrossHover } from './state.js';
 import { formatInsetMeta } from './notation.js';
 import { getInsetLegendPiece } from './director.js';
@@ -72,8 +73,8 @@ insetCanvas.addEventListener('click', (e) => {
 });
 
 let lastPlateKey = '';
-function drawProofPlate(kind, c2, c3, nDeg, drawT = 0.25, stage = 4, isSpace = false, focusPiece = null) {
-  const key = `${kind}|${c2.toFixed(3)}|${c3.toFixed(3)}|${nDeg}|${drawT.toFixed(2)}|${stage}|${isSpace ? 1 : 0}|${focusPiece || ''}|${state.pinnedPiece || ''}`;
+function drawProofPlate(kind, c2, c3, nDeg, drawT = 0.25, stage = 4, isSpace = false, focusPiece = null, clipFuture = false) {
+  const key = `${kind}|${c2.toFixed(3)}|${c3.toFixed(3)}|${nDeg}|${drawT.toFixed(2)}|${stage}|${isSpace ? 1 : 0}|${focusPiece || ''}|${state.pinnedPiece || ''}|${clipFuture ? 1 : 0}`;
   if (key === lastPlateKey) return;
   lastPlateKey = key;
   const ctx = insetCtx, W = 266, H = 158;
@@ -86,7 +87,8 @@ function drawProofPlate(kind, c2, c3, nDeg, drawT = 0.25, stage = 4, isSpace = f
   insetTitleEl.textContent = meta.title;
   insetSubEl.textContent = meta.sub;
   linkedInsetEl.style.setProperty('--inset-c', meta.acc);
-  const legHtml = meta.legend.map(([col, lbl, dash, fmt], i) => {
+  const legItems = (kind === 'loupe' && clipFuture) ? meta.legend.slice(0, 2) : meta.legend;
+  const legHtml = legItems.map(([col, lbl, dash, fmt], i) => {
     const piece = getInsetLegendPiece(kind, i);
     const pAttr = piece ? ` data-piece="${piece}"` : '';
     const isHit = Boolean(focusPiece && piece === focusPiece);
@@ -174,31 +176,53 @@ function drawProofPlate(kind, c2, c3, nDeg, drawT = 0.25, stage = 4, isSpace = f
   let d0 = 0, d1 = 1, y0 = 0, y1 = 1;
   if (kind === 'loupe') {
     d0 = -0.36; d1 = 0.56; y0 = 0.68; y1 = 1.78;
+    const maxShowT = clipFuture ? 0.08 : d1;
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
-    plot((t) => Math.exp(t), d0, d1, y0, y1, pal.true, 2.1, [4, 3], 'true');
-    plot((t) => 1 + t, d0, d1, y0, y1, pal.p1, 1.8, [], 'p1');
-    plot((t) => taylorE(t, Math.min(nDeg, 3), c2, c3), d0, d1, y0, y1, pal.p2, 2.2, [], 'p2');
+    plot((t) => (t <= maxShowT ? Math.exp(t) : NaN), d0, d1, y0, y1, pal.true, 2.1, [4, 3], 'true');
+    plot((t) => (t <= maxShowT ? 1 + t : NaN), d0, d1, y0, y1, pal.p1, 1.8, [], 'p1');
+    if (!clipFuture) {
+      plot((t) => taylorE(t, Math.min(nDeg, 3), c2, c3), d0, d1, y0, y1, pal.p2, 2.2, [], 'p2');
+    } else {
+      const fx = mapX(0.08, d0, d1);
+      ctx.save();
+      const fg = ctx.createLinearGradient(fx, 0, px1, 0);
+      fg.addColorStop(0, isSpace ? 'rgba(20, 32, 48, 0.28)' : 'rgba(232, 236, 240, 0.65)');
+      fg.addColorStop(0.22, isSpace ? 'rgba(20, 32, 48, 0.88)' : 'rgba(222, 229, 236, 0.94)');
+      fg.addColorStop(1, isSpace ? 'rgba(18, 29, 44, 0.96)' : 'rgba(218, 226, 234, 0.98)');
+      ctx.fillStyle = fg;
+      ctx.fillRect(fx, py1, px1 - fx, py0 - py1);
+      ctx.strokeStyle = isSpace ? 'rgba(196, 218, 240, 0.42)' : 'rgba(60, 78, 96, 0.34)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(fx, py1); ctx.lineTo(fx, py0); ctx.stroke();
+      ctx.setLineDash([]);
+      haloText('in clouds (?)', fx + 18, (py0 + py1) * 0.5 + 3, 'italic 500 11px "Newsreader", serif', isSpace ? '#d4e2f0' : '#405060');
+      ctx.restore();
+    }
     pinDot(mapX(0, d0, d1), mapY(1, y0, y1), pal.p0, meta.pinLabel, stage <= 1 ? -34 : -38, -6);
-    const tp = clamp(drawT, -0.3, 0.52);
+    const tp = clamp(drawT, -0.3, clipFuture ? 0.0 : 0.52);
     ctx.save(); ctx.strokeStyle = guideStroke; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(mapX(tp, d0, d1), py0); ctx.lineTo(mapX(tp, d0, d1), py1); ctx.stroke();
     ctx.restore();
     pinDot(mapX(tp, d0, d1), mapY(Math.exp(tp), y0, y1), pal.true, '');
-    pinDot(mapX(tp, d0, d1), mapY(1 + tp, y0, y1), pal.p1, '');
-    foot = stage <= 1
-      ? `time ${tp.toFixed(2)} s · straight ${(1 + tp).toFixed(2)} · actual ${Math.exp(tp).toFixed(2)} · miss ${Math.abs(Math.exp(tp) - (1 + tp)).toFixed(3)}`
-      : renderTex(`t=${tp.toFixed(2)}\\;\\cdot\\;P_1=${(1 + tp).toFixed(2)}\\;\\cdot\\;${stage >= 4 ? 'e^t' : '\\text{real}'}=${Math.exp(tp).toFixed(2)}\\;\\cdot\\;\\Delta=${Math.abs(Math.exp(tp) - (1 + tp)).toFixed(3)}`);
+    if (!clipFuture) pinDot(mapX(tp, d0, d1), mapY(1 + tp, y0, y1), pal.p1, '');
+    foot = clipFuture
+      ? `past ${tp.toFixed(2)} s · height ${Math.exp(tp).toFixed(2)} m · future veiled in clouds`
+      : stage <= 1
+        ? `time ${tp.toFixed(2)} s · straight ${(1 + tp).toFixed(2)} · actual ${Math.exp(tp).toFixed(2)} · miss ${Math.abs(Math.exp(tp) - (1 + tp)).toFixed(3)}`
+        : renderTex(`t=${tp.toFixed(2)}\\;\\cdot\\;P_1=${(1 + tp).toFixed(2)}\\;\\cdot\\;${stage >= 4 ? 'e^t' : '\\text{real}'}=${Math.exp(tp).toFixed(2)}\\;\\cdot\\;\\Delta=${Math.abs(Math.exp(tp) - (1 + tp)).toFixed(3)}`);
   } else if (kind === 'deriv') {
     d0 = -0.95; d1 = 1.32; y0 = -0.2; y1 = 3.6;
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
     plot((t) => 1 + t, d0, d1, y0, y1, refLine, 1.25, [4, 3], 'true');
     plot((t) => Math.exp(t), d0, d1, y0, y1, pal.true, 2.1, [], 'true');
-    const ok = Math.abs(c2 - 0.5) < 0.035;
-    plot((t) => 1 + 2 * c2 * t, d0, d1, y0, y1, ok ? pal.p2 : pal.err, 2.3, [], 'p2');
+    const m = evaluateCoeffMatch({ value: c2, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+    const lineCol = m.exact ? pal.p2 : m.close ? pal.p0 : pal.err;
+    plot((t) => 1 + 2 * c2 * t, d0, d1, y0, y1, lineCol, 2.3, [], 'p2');
     pinDot(mapX(0, d0, d1), mapY(1, y0, y1), pal.p0, meta.pinLabel, stage <= 1 ? -36 : -52, -4);
+    const statusTxt = m.exact ? `\\textcolor{${okCol2}}{\\checkmark\\;\\text{exact}}` : m.close ? `\\textcolor{${pal.p0}}{\\approx\\;\\text{close}}` : '\\text{(target }1.00\\text{)}';
     foot = stage <= 1
-      ? `speed tilt = ${(2 * c2).toFixed(2)} ${ok ? '✓ match!' : '(target 1.00)'}`
-      : renderTex(`\\text{Pin }(0,1)\\;\\cdot\\;2c_2=${(2 * c2).toFixed(2)}\\;${ok ? `\\textcolor{${okCol2}}{\\checkmark\\;\\text{match!}}` : '\\text{(target }1.00\\text{)}'}`);
+      ? `speed tilt = ${m.deriv.toFixed(2)} ${m.exact ? '✓ exact!' : m.close ? '≈ close (target 1.00)' : '(target 1.00)'}`
+      : renderTex(`\\text{Pin }(0,1)\\;\\cdot\\;2c_2=${m.deriv.toFixed(2)}\\;${statusTxt}`);
   } else if (kind === 'area') {
     d0 = -0.1; d1 = 1.48; y0 = -0.1; y1 = 1.55;
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
@@ -221,12 +245,14 @@ function drawProofPlate(kind, c2, c3, nDeg, drawT = 0.25, stage = 4, isSpace = f
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);
     plot((t) => 1 + t, d0, d1, y0, y1, refLine, 1.25, [4, 3], 'true');
     plot((t) => Math.exp(t), d0, d1, y0, y1, pal.true, 2.1, [], 'true');
-    const ok = Math.abs(c3 - 1 / 6) < 0.025;
-    plot((t) => 1 + 6 * c3 * t, d0, d1, y0, y1, ok ? pal.p3 : pal.err, 2.3, [], 'p3');
+    const m = evaluateCoeffMatch({ value: c3, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.022 });
+    const lineCol = m.exact ? pal.p3 : m.close ? pal.p0 : pal.err;
+    plot((t) => 1 + 6 * c3 * t, d0, d1, y0, y1, lineCol, 2.3, [], 'p3');
     pinDot(mapX(0, d0, d1), mapY(1, y0, y1), pal.p0, meta.pinLabel, stage <= 1 ? -36 : -52, -4);
+    const statusTxt = m.exact ? `\\textcolor{${okCol3}}{\\checkmark\\;3!=6\\;\\text{lock!}}` : m.close ? `\\textcolor{${pal.p0}}{\\approx\\;\\text{close}}` : '\\text{(target }1.00\\text{)}';
     foot = stage <= 1
-      ? `push tilt = ${(6 * c3).toFixed(2)} ${ok ? '✓ lock!' : '(target 1.00)'}`
-      : renderTex(`\\text{Pin }(0,1)\\;\\cdot\\;6c_3=${(6 * c3).toFixed(2)}\\;${ok ? `\\textcolor{${okCol3}}{\\checkmark\\;3!=6\\;\\text{lock!}}` : '\\text{(target }1.00\\text{)}'}`);
+      ? `push tilt = ${m.deriv.toFixed(2)} ${m.exact ? '✓ exact!' : m.close ? '≈ close (target 1.00)' : '(target 1.00)'}`
+      : renderTex(`\\text{Pin }(0,1)\\;\\cdot\\;6c_3=${m.deriv.toFixed(2)}\\;${statusTxt}`);
   } else if (kind === 'cosrem') {
     d0 = -3.0; d1 = 3.0; y0 = -2.1; y1 = 1.6;
     drawAxes(d0, d1, y0, y1, meta.xLabel, meta.yLabel);

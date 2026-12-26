@@ -717,7 +717,10 @@
     background: var(--ui-surface); border-left: 2.5px solid var(--ui-accent-ochre); color: var(--ui-prose);
   }
   .hero-feedback.ok { border-color: var(--ui-accent-sage); background: rgba(61, 117, 96, 0.12); }
-  .hero-feedback.warn { border-color: var(--ui-accent-warm); background: rgba(158, 79, 61, 0.12); }
+  .hero-feedback.warn { border-color: var(--ui-accent-ochre); background: rgba(125, 90, 28, 0.11); }
+  body.in-space .hero-feedback.warn { border-color: var(--ui-accent-warm); background: rgba(226, 148, 129, 0.14); color: #f6ebe6; }
+  body.in-space .hero-btn.ghost { color: #e2ecf6; border-color: rgba(186, 214, 242, 0.34); background: rgba(25, 39, 60, 0.72); }
+  body.in-space .hero-btn.ghost:hover { background: rgba(186, 214, 242, 0.14); border-color: rgba(186, 214, 242, 0.52); }
 
   /* Delicate Curved Leader Tether (Tray -> Live 3D Focal Point, behind crisp labels!) */
   #tether-layer {
@@ -748,6 +751,10 @@
     box-shadow: var(--shadow-card), var(--ui-inner-hi);
     opacity: 0; pointer-events: none; transform: translateY(-4px);
     transition: opacity 180ms ease-out, transform 180ms var(--ui-ease), box-shadow 220ms ease-out, background 280ms var(--ui-ease), border-color 260ms var(--ui-ease);
+  }
+  body.in-space .linked-inset {
+    border-color: rgba(201, 165, 91, 0.28);
+    box-shadow: 0 18px 46px rgba(2, 6, 14, 0.56), inset 0 1px 0 rgba(226, 190, 114, 0.16);
   }
   .linked-inset.is-open { opacity: 1; pointer-events: auto; transform: translateY(0); }
   .linked-inset.is-lit { box-shadow: 0 0 0 1.5px var(--inset-c, var(--ui-accent-sage)), var(--shadow-card); }
