@@ -566,7 +566,7 @@ mathRig.add(tipTrue, tipP0, tipP1, tipP2, tipP3);
 
 // 4G2. Living Instruments: Strobe Photo Beads + Dual Reading Hairlines (time floor ↓ & height pole ←)
 const strobeGroup = new THREE.Group();
-const strobeTimes = [0.25, 0.5, 1.0];
+const strobeTimes = [-0.6, -0.3, 0.25, 0.5, 1.0];
 const strobeEntries: StrobeEntry[] = strobeTimes.map((ts) => {
   const hy = Math.exp(ts);
   const pDot = mathToWorld(ts, hy, Z_MATH + 0.04);
@@ -613,13 +613,17 @@ const strobeEntries: StrobeEntry[] = strobeTimes.map((ts) => {
 strobeGroup.visible = false;
 mathRig.add(strobeGroup);
 
-function updateStrobeGuides(alpha: number, maxT: number, sec = 0): ActiveStrobe[] {
+function updateStrobeGuides(alpha: number, maxT: number, sec = 0, minT = -Infinity): ActiveStrobe[] {
   strobeGroup.visible = alpha > 0.02;
   if (!strobeGroup.visible) return [];
   const active: ActiveStrobe[] = [];
   for (let i = 0; i < strobeEntries.length; i++) {
     const e = strobeEntries[i];
-    const vis = clamp((maxT - e.t + 0.04) / 0.14, 0, 1) * alpha;
+    const inRange = e.t >= minT && e.t <= maxT + 0.04;
+    const distOk = minT < 0 && maxT <= 0.05
+      ? clamp((e.t - minT + 0.05) / 0.14, 0, 1) * clamp((maxT - e.t + 0.05) / 0.14, 0, 1)
+      : clamp((maxT - e.t + 0.04) / 0.14, 0, 1);
+    const vis = (inRange ? distOk : 0) * alpha;
     e.bead.visible = vis > 0.02;
     e.ring.visible = vis > 0.02;
     e.hLine.visible = vis > 0.02;
@@ -639,6 +643,157 @@ function updateStrobeGuides(alpha: number, maxT: number, sec = 0): ActiveStrobe[
     }
   }
   return active;
+}
+
+// 4G2b. Translucent Frosted Future-Fog Curtain (keeps t > 0 veiled behind clouds through b05)
+const futureFogGroup = new THREE.Group();
+const futureFogMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  uniforms: {
+    uOpacity: { value: 0 },
+    uTime: { value: 0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform float uOpacity;
+    uniform float uTime;
+    varying vec2 vUv;
+    void main() {
+      if (uOpacity <= 0.01) discard;
+      float leftRamp = smoothstep(0.0, 0.055, vUv.x);
+      float rightFade = 1.0 - smoothstep(0.90, 1.0, vUv.x);
+      float botFade = smoothstep(0.0, 0.06, vUv.y);
+      float topFade = 1.0 - smoothstep(0.92, 1.0, vUv.y);
+      // Soft drifting mist layers + crisp architectural left boundary stripe
+      float mist = 0.05 * sin(vUv.y * 14.0 + uTime * 0.45) * cos(vUv.x * 8.0 - uTime * 0.3);
+      float hatch = smoothstep(0.86, 0.96, sin((vUv.x * 26.0 + vUv.y * 22.0) * 3.14159)) * 0.055;
+      float edgeLine = exp(-pow((vUv.x - 0.012) / 0.008, 2.0)) * 0.62;
+      vec3 fogBase = vec3(0.87, 0.90, 0.93);
+      vec3 edgeCol = vec3(0.49, 0.35, 0.11); // warm ochre cloud-edge datum
+      vec3 col = mix(fogBase, edgeCol, edgeLine * 0.55);
+      float a = clamp(leftRamp * rightFade * botFade * topFade * (0.76 + mist + hatch) + edgeLine * 0.52, 0.0, 0.90) * uOpacity;
+      gl_FragColor = vec4(col, a);
+    }
+  `,
+});
+let futureFogSeamMat: THREE.LineDashedMaterial;
+{
+  const pBL = mathToWorld(0.06, -0.15, Z_MATH + 0.06);
+  const pTR = mathToWorld(1.85, 5.10, Z_MATH + 0.06);
+  const fogMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(pTR.x - pBL.x, pTR.y - pBL.y),
+    futureFogMat
+  );
+  fogMesh.position.set((pBL.x + pTR.x) * 0.5, (pBL.y + pTR.y) * 0.5, PAD_Z + Z_MATH + 0.06);
+  fogMesh.renderOrder = 6;
+  futureFogGroup.add(fogMesh);
+  // Crisp dashed left seam along cloud boundary t = 0.06
+  futureFogSeamMat = new THREE.LineDashedMaterial({ color: 0x7d5a1c, transparent: true, opacity: 0, dashSize: 0.48, gapSize: 0.32 });
+  const seamLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      mathToWorld(0.06, -0.08, Z_MATH + 0.08),
+      mathToWorld(0.06, 4.95, Z_MATH + 0.08),
+    ]),
+    futureFogSeamMat
+  );
+  seamLine.computeLineDistances();
+  futureFogGroup.add(seamLine);
+  futureFogGroup.userData.seamLine = seamLine;
+}
+futureFogGroup.visible = false;
+mathRig.add(futureFogGroup);
+
+function updateFutureFog(alpha: number, sec = 0): void {
+  const a = clamp(alpha, 0, 1);
+  futureFogGroup.visible = a > 0.015;
+  if (!futureFogGroup.visible) return;
+  futureFogMat.uniforms.uOpacity.value = a;
+  futureFogMat.uniforms.uTime.value = sec;
+  futureFogSeamMat.opacity = a * 0.72;
+}
+
+// 4G2c. Physical -> Graph Bridge (maps 1D vertical climb onto the (t, h) coordinate chart)
+export interface PhysBridgeResult {
+  pAxis: THREE.Vector3;
+  pCurve: THREE.Vector3;
+  tSafe: number;
+  hVal: number;
+}
+
+const physBridgeGroup = new THREE.Group();
+const pbDatumMat = new THREE.LineDashedMaterial({ color: 0x7d5a1c, transparent: true, opacity: 0, dashSize: 0.45, gapSize: 0.32 });
+const pbConnMat = new THREE.LineDashedMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, dashSize: 0.32, gapSize: 0.24 });
+const pbRailMat = new THREE.MeshBasicMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, depthWrite: false });
+const pbDotMat = new THREE.MeshBasicMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, depthWrite: false });
+const pbDotRingMat = new THREE.MeshBasicMaterial({ color: 0xfaf9f6, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+const pbCurveDotMat = new THREE.MeshBasicMaterial({ color: 0x1e4b85, transparent: true, opacity: 0, depthWrite: false });
+const pbConnGeo = new THREE.BufferGeometry().setFromPoints([mathToWorld(-0.4, 0.67, Z_MATH + 0.05), mathToWorld(0, 0.67, Z_MATH + 0.05)]);
+const pbConnPosAttr = pbConnGeo.attributes.position as THREE.BufferAttribute;
+const pbConnLine = new THREE.Line(pbConnGeo, pbConnMat);
+const pbElevDot = new THREE.Mesh(new THREE.SphereGeometry(0.20, 18, 14), pbDotMat);
+const pbElevRing = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.34, 24), pbDotRingMat);
+const pbCurveDot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), pbCurveDotMat);
+{
+  // Horizontal cloud-edge datum line at h = 1 spanning across the chart
+  const datumLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      mathToWorld(-1.25, 1.0, Z_MATH + 0.02),
+      mathToWorld(1.55, 1.0, Z_MATH + 0.02),
+    ]),
+    pbDatumMat
+  );
+  datumLine.computeLineDistances();
+  // Vertical climb highlight rail along t = 0 from h = 0 to h = 1.65
+  const railBot = mathToWorld(0, 0, Z_MATH + 0.03);
+  const railTop = mathToWorld(0, 1.65, Z_MATH + 0.03);
+  const railMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.085, 0.085, railTop.y - railBot.y, 10),
+    pbRailMat
+  );
+  railMesh.position.set(0, (railBot.y + railTop.y) * 0.5, PAD_Z + Z_MATH + 0.03);
+  physBridgeGroup.add(datumLine, railMesh, pbConnLine, pbElevDot, pbElevRing, pbCurveDot);
+}
+physBridgeGroup.visible = false;
+mathRig.add(physBridgeGroup);
+
+function updatePhysBridge(alpha: number, drawT = 0, sec = 0): PhysBridgeResult | null {
+  const a = clamp(alpha, 0, 1);
+  physBridgeGroup.visible = a > 0.02;
+  if (!physBridgeGroup.visible) return null;
+  pbDatumMat.opacity = a * 0.62;
+  pbRailMat.opacity = a * 0.32;
+  const tSafe = clamp(drawT, -0.95, 0.0);
+  const hVal = Math.exp(tSafe);
+  const pCurve = mathToWorld(tSafe, hVal, Z_MATH + 0.06);
+  const pAxis = mathToWorld(0, hVal, Z_MATH + 0.06);
+  pbElevDot.position.copy(pAxis);
+  pbElevRing.position.copy(pAxis);
+  const pulse = 1.0 + 0.14 * Math.sin(sec * 3.8);
+  pbElevRing.scale.setScalar(pulse);
+  pbCurveDot.position.copy(pCurve);
+  pbDotMat.opacity = a * 0.94;
+  pbDotRingMat.opacity = a * 0.85;
+  const showSpan = Math.abs(tSafe) > 0.05;
+  pbConnLine.visible = showSpan;
+  pbCurveDot.visible = showSpan;
+  if (showSpan) {
+    const arr = pbConnPosAttr.array as Float32Array;
+    arr[0] = pCurve.x; arr[1] = pCurve.y; arr[2] = pCurve.z;
+    arr[3] = pAxis.x; arr[4] = pAxis.y; arr[5] = pAxis.z;
+    pbConnPosAttr.needsUpdate = true;
+    pbConnLine.computeLineDistances();
+    pbConnMat.opacity = a * 0.82;
+    pbCurveDotMat.opacity = a * 0.88;
+  }
+  return { pAxis, pCurve, tSafe, hVal };
 }
 
 // 4G3. Act 5 Physical "Why Curves Bend" Step Blocks (+1, +3, +5 → totals 1, 4, 9)
@@ -758,22 +913,80 @@ altTrueTubeR.visible = false;
 const altPolyTube = makeTubeCurve(() => 0, -2, 2, 72, 0.078, COLORS.p2, 0.96, 0.34);
 const altGhostTube = makeTubeCurve(() => 0, -2, 2, 72, 0.052, COLORS.p1, 0.54, 0.04);
 
-// Ultra-subtle translucent glass drafting plate behind alternate curves
+// Observatory Optical Drafting Frame behind alternate curves (Acts 7–8 continuity)
 const altBackPlane = new THREE.Mesh(
   new THREE.PlaneGeometry(42, 28),
-  new THREE.MeshBasicMaterial({ color: 0xeaf2f8, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
+  new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {},
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      void main() {
+        vec2 c = vUv - vec2(0.5);
+        float d = length(c * vec2(1.0, 1.28));
+        vec3 centerCol = vec3(0.11, 0.165, 0.245); // warm-lit slate observatory glass
+        vec3 edgeCol = vec3(0.055, 0.09, 0.15);    // deep twilight indigo perimeter
+        vec3 col = mix(centerCol, edgeCol, smoothstep(0.08, 0.74, d));
+        // Subtle warm horizon lift at lower third to echo the coastal glow below
+        float warmGlow = exp(-pow((vUv.y - 0.10) * 3.6, 2.0)) * 0.18;
+        col += vec3(0.45, 0.34, 0.20) * warmGlow;
+        float a = mix(0.70, 0.86, smoothstep(0.15, 0.85, d));
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  })
 );
-altBackPlane.position.set(0, 0, -0.42);
-const altFrameEdges = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.PlaneGeometry(42, 28)),
-  new THREE.LineBasicMaterial({ color: 0x3b536b, transparent: true, opacity: 0.34 })
-);
-altFrameEdges.position.set(0, 0, -0.38);
+altBackPlane.position.set(0, 0, -0.44);
 
-const altGridMat = new THREE.LineBasicMaterial({ color: 0x5c7c96, transparent: true, opacity: 0.16, depthWrite: false });
+// Machined brushed-brass perimeter molding & corner L-brackets
+const altBrassMat = new THREE.MeshStandardMaterial({
+  color: 0xc9a55b,
+  emissive: 0x3b2c12,
+  emissiveIntensity: 0.22,
+  roughness: 0.34,
+  metalness: 0.82,
+});
+const altTrimGroup = new THREE.Group();
+{
+  const w = 42.3, h = 28.3, zT = -0.34, t = 0.16;
+  const topB = new THREE.Mesh(new THREE.BoxGeometry(w, t, 0.18), altBrassMat); topB.position.set(0, h * 0.5, zT);
+  const botB = new THREE.Mesh(new THREE.BoxGeometry(w, t, 0.18), altBrassMat); botB.position.set(0, -h * 0.5, zT);
+  const lftB = new THREE.Mesh(new THREE.BoxGeometry(t, h, 0.18), altBrassMat); lftB.position.set(-w * 0.5, 0, zT);
+  const rgtB = new THREE.Mesh(new THREE.BoxGeometry(t, h, 0.18), altBrassMat); rgtB.position.set(w * 0.5, 0, zT);
+  altTrimGroup.add(topB, botB, lftB, rgtB);
+  // Corner L-brackets
+  const bl = 2.6, bt = 0.34;
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const ch = new THREE.Mesh(new THREE.BoxGeometry(bl, bt, 0.24), altBrassMat);
+      ch.position.set(sx * (w * 0.5 - bl * 0.5 + 0.08), sy * (h * 0.5 + 0.04), zT + 0.03);
+      const cv = new THREE.Mesh(new THREE.BoxGeometry(bt, bl, 0.24), altBrassMat);
+      cv.position.set(sx * (w * 0.5 + 0.04), sy * (h * 0.5 - bl * 0.5 + 0.08), zT + 0.03);
+      altTrimGroup.add(ch, cv);
+    }
+  }
+  // Vertical brass support stanchions tapering down into horizon haze
+  const stanMat = new THREE.MeshBasicMaterial({ color: 0xb99652, transparent: true, opacity: 0.26, depthWrite: false });
+  for (const sx of [-18.5, 18.5]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 30, 8), stanMat);
+    leg.position.set(sx, -h * 0.5 - 15.0, zT - 0.12);
+    altTrimGroup.add(leg);
+  }
+}
+
+const altFrameEdges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.PlaneGeometry(41.2, 27.2)),
+  new THREE.LineBasicMaterial({ color: 0x8ea9c4, transparent: true, opacity: 0.28 })
+);
+altFrameEdges.position.set(0, 0, -0.36);
+
+const altGridMat = new THREE.LineBasicMaterial({ color: 0x6f92b2, transparent: true, opacity: 0.18, depthWrite: false });
 const altGridPts: THREE.Vector3[] = [];
 for (let gx = -20; gx <= 20; gx += 4) {
-  altGridPts.push(new THREE.Vector3(gx, -14, -0.35), new THREE.Vector3(gx, 14, -0.35));
+  altGridPts.push(new THREE.Vector3(gx, -13.5, -0.35), new THREE.Vector3(gx, 13.5, -0.35));
 }
 for (let gy = -12; gy <= 12; gy += 4) {
   altGridPts.push(new THREE.Vector3(-20, gy, -0.35), new THREE.Vector3(20, gy, -0.35));
@@ -799,25 +1012,39 @@ const altWallMat = new THREE.ShaderMaterial({
     }
   `,
 });
-const altWall = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 28), altWallMat);
+const altWall = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 27.6), altWallMat);
 const altMirror = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.12, 28),
-  new THREE.MeshBasicMaterial({ color: COLORS.p0, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+  new THREE.PlaneGeometry(0.12, 27.6),
+  new THREE.MeshBasicMaterial({ color: COLORS.p0, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false })
 );
 const altSafeZone = new THREE.Mesh(
-  new THREE.PlaneGeometry(10, 28),
-  new THREE.MeshBasicMaterial({ color: COLORS.p2, transparent: true, opacity: 0.11, side: THREE.DoubleSide, depthWrite: false })
+  new THREE.PlaneGeometry(10, 27.2),
+  new THREE.MeshBasicMaterial({ color: COLORS.p2, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
 );
-const altCenterDot: DotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 16), makeInkTubeMat(COLORS.p0, 1, 0.42));
-const altProbeDot: DotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.40, 20, 16), makeInkTubeMat(COLORS.err, 1, 0.45));
+const altCenterDot: DotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 16), makeInkTubeMat(COLORS.p0, 1, 0.46));
+const altProbeDot: DotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.40, 20, 16), makeInkTubeMat(COLORS.err, 1, 0.48));
 const altAxes = new THREE.Group();
-const altYMat = new THREE.MeshStandardMaterial({ color: 0xe6eff8, roughness: 0.34, metalness: 0.42, transparent: true, opacity: 0.90 });
+const altYMat = new THREE.MeshStandardMaterial({ color: 0xe6eff8, roughness: 0.34, metalness: 0.42, transparent: true, opacity: 0.92 });
 {
-  const xa = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 40, 10), altYMat); xa.rotation.z = -Math.PI / 2;
-  const ya = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 28, 10), altYMat);
-  altAxes.add(xa, ya);
+  const xa = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 39.2, 10), altYMat); xa.rotation.z = -Math.PI / 2;
+  const xCone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.72, 12), altYMat); xCone.rotation.z = -Math.PI / 2; xCone.position.set(19.8, 0, 0);
+  const ya = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 26.2, 10), altYMat);
+  const yCone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.72, 12), altYMat); yCone.position.set(0, 13.3, 0);
+  altAxes.add(xa, xCone, ya, yCone);
+  for (let gx = -16; gx <= 16; gx += 4) {
+    if (gx === 0) continue;
+    const tk = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.48, 0.08), altYMat);
+    tk.position.set(gx, 0, 0);
+    altAxes.add(tk);
+  }
+  for (let gy = -12; gy <= 12; gy += 4) {
+    if (gy === 0) continue;
+    const tk = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.08), altYMat);
+    tk.position.set(0, gy, 0);
+    altAxes.add(tk);
+  }
 }
-altGroup.add(altBackPlane, altFrameEdges, altGrid, altAxes, altSafeZone, altWall, altMirror, altTrueTube, altTrueTubeR, altGhostTube, altPolyTube, altCenterDot, altProbeDot);
+altGroup.add(altBackPlane, altTrimGroup, altFrameEdges, altGrid, altAxes, altSafeZone, altWall, altMirror, altTrueTube, altTrueTubeR, altGhostTube, altPolyTube, altCenterDot, altProbeDot);
 altGroup.position.set(10, 29, PAD_Z);
 altGroup.visible = false;
 
@@ -918,6 +1145,6 @@ export {
   slopeTri,
   gapCaliper, gapMat, gapBraceMesh, gapBridgeTop, gapBridgeBot, bridgeMat, guideGeo, guideLine,
   tipTrue, tipP0, tipP1, tipP2, tipP3,
-  strobeGroup, updateStrobeGuides, stepBlocksGroup, updateStepBlocks,
+  strobeGroup, updateStrobeGuides, updateFutureFog, updatePhysBridge, stepBlocksGroup, updateStepBlocks,
   altGroup, altYMat, altWallMat, altCenterDot, altProbeDot, setAltCurve,
 };

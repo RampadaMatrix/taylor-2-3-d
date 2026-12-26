@@ -73,6 +73,13 @@ export interface EvalResult {
   photoFlash?: number;
   fogQuestionVis?: number;
   autoErrorBand?: boolean;
+  unknownFog?: boolean;
+  physBridge?: boolean;
+  clipFutureLoupe?: boolean;
+  showTrueMinT?: number | null;
+  showTrueMaxT?: number | null;
+  showP1MinT?: number | null;
+  showP1MaxT?: number | null;
 }
 
 export interface FullEvalState {
@@ -112,6 +119,13 @@ export interface FullEvalState {
   photoFlash: number;
   fogQuestionVis: number;
   autoErrorBand: boolean;
+  unknownFog: boolean;
+  physBridge: boolean;
+  clipFutureLoupe: boolean;
+  showTrueMinT: number | null;
+  showTrueMaxT: number | null;
+  showP1MinT: number | null;
+  showP1MaxT: number | null;
 }
 
 export interface PhraseSpec {

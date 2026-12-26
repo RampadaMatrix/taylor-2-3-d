@@ -35,7 +35,7 @@ import {
   slopeTri,
   gapCaliper, gapMat, gapBraceMesh, gapBridgeTop, gapBridgeBot, bridgeMat, guideGeo, guideLine,
   tipTrue, tipP0, tipP1, tipP2, tipP3,
-  updateStrobeGuides, updateStepBlocks,
+  updateStrobeGuides, updateFutureFog, updatePhysBridge, updateStepBlocks,
   altGroup, altWallMat, altCenterDot, altProbeDot, setAltCurve,
   type DashMesh,
 } from './math-rig.js';
@@ -339,6 +339,8 @@ function animate(now = performance.now()): void {
     showGhosts: false, ghostN: 0, showAllTips: false,
     strobeAlpha: 0, stepBlocksAlpha: 0, stepBlocksProgress: 0,
     photoFlash: 0, fogQuestionVis: 0, autoErrorBand: false,
+    unknownFog: false, physBridge: false, clipFutureLoupe: false,
+    showTrueMinT: null, showTrueMaxT: null, showP1MinT: null, showP1MaxT: null,
   };
   let useAlt = false;
   let curSceneId = 'b01';
@@ -411,8 +413,11 @@ function animate(now = performance.now()): void {
       } else if (s.altMode === 'cosShift') {
         useAlt = true;
         const a = ev.altA ?? 0;
-        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `cosShift|${a.toFixed(2)}`);
-        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1, activeAnchor === 'altCenter');
+        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x - a, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `cosShift|${a.toFixed(2)}`);
+        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.4, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}\\;(\\text{recomputed }f^{(k)}(a))`), 'is-card', HEX.p0, '', 0, -10, 1, activeAnchor === 'altCenter');
+        if (a > 0.35) {
+          putLabel('alt-g', _tmpVec.set(10 + (a + 1.55) * 4.4, 29 + taylorCos(1.55, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{naive }x\\!\\to\\!(x{-}a)\\text{ only}`), 'is-card', HEX.p1, '', 0, 18, 0.94);
+        }
       } else if (s.altMode === 'geomWall') {
         useAlt = true;
         const n = ev.altN ?? state.lessonGeomN;
@@ -463,9 +468,11 @@ function animate(now = performance.now()): void {
       useAlt = true; ev.launchU = 1.25; ev.arms = 1; ev.ignited = true; ev.cloudLift = 1.0;
       if (state.exTask === 1) {
         const a = state.cosA;
-        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `exCos|${a.toFixed(2)}`);
-        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.2, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}`), 'is-card', HEX.p0, '', 0, -8, 1);
-        putLabel('alt-g', _tmpVec.set(10 + 3.0 * 4.4, 29 + taylorCos(3.0, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{stale }a=0\\text{ ghost}`), 'is-card', HEX.p1, '', 0, 18, 0.92);
+        setAltCurve(Math.cos, (x) => taylorCos(x, 2, a), (x) => taylorCos(x - a, 2, 0), -2.4, 3.8, 5.2, 4.4, [a, Math.cos(a)], null, null, `exCos|${a.toFixed(2)}`);
+        putLabel('alt-a', _tmpVec.set(10 + a * 4.4, 29 + Math.cos(a) * 5.2 + 2.4, PAD_Z + 0.5), renderTex(`\\text{center }a = ${a.toFixed(2)}\\;(\\text{recomputed }f^{(k)}(a))`), 'is-card', HEX.p0, '', 0, -10, 1);
+        if (a > 0.35) {
+          putLabel('alt-g', _tmpVec.set(10 + (a + 1.55) * 4.4, 29 + taylorCos(1.55, 2, 0) * 5.2, PAD_Z + 0.5), renderTex(`\\text{naive }x\\!\\to\\!(x{-}a)\\text{ only}`), 'is-card', HEX.p1, '', 0, 18, 0.94);
+        }
         if (topScene.textContent !== 'Taylor Series 3D · Recenter cos(x)') topScene.textContent = 'Taylor Series 3D · Recenter cos(x)';
       } else {
         setAltCurve((x) => 1 / (1 - x), (x) => taylorGeom(x, state.geomN), null, -1.65, 1.85, 2.2, 7.2, [0, 1], [0.5, 2], { pole: 1 }, `exGeom|${state.geomN}`);
@@ -688,10 +695,10 @@ function animate(now = performance.now()): void {
     scene.fog.color.lerpColors(_fogDayCol, _fogSpaceCol, s);
   }
   ridgeMats.forEach((rm) => rm.color.lerpColors(_ridgeDayCol, _ridgeSpaceCol, s));
-  hemiLight.intensity = atm.hemiIntensity;
-  keyLight.intensity = atm.keyIntensity;
-  rimLight.intensity = atm.rimIntensity;
-  scene.environmentIntensity = atm.envIntensity;
+  hemiLight.intensity = atm.hemiIntensity + (useAlt ? 0.16 : 0);
+  keyLight.intensity = atm.keyIntensity + (useAlt ? 0.42 : 0);
+  rimLight.intensity = atm.rimIntensity + (useAlt ? 0.35 : 0);
+  scene.environmentIntensity = atm.envIntensity + (useAlt ? 0.18 : 0);
   const inSpaceNow = s > 0.26;
   if (inSpaceNow !== lastInSpace) {
     lastInSpace = inSpaceNow;
@@ -784,7 +791,8 @@ function animate(now = performance.now()): void {
   updateMicroGrid(!useAlt ? state.zoomMag : 1);
 
   if (!useAlt) {
-    const launchOp = pieceAlpha(state.mode === 'lesson' && ev.axesAlpha > 0.8 ? 0.68 : 0.82, 'true');
+    const launchDim = (ev.physBridge || ev.unknownFog) ? 0.20 : (state.mode === 'lesson' && ev.axesAlpha > 0.8 ? 0.68 : 0.82);
+    const launchOp = pieceAlpha(launchDim, 'true');
     updateLaunchTrace(ev.launchU, launchOp, s, inSkyMath);
 
     const zScale = state.zoomMag >= 100 ? 0.22 : state.zoomMag >= 10 ? 0.48 : 1.0;
@@ -838,13 +846,32 @@ function animate(now = performance.now()): void {
 
     const dT = ev.drawT;
     p0Tube.material.opacity = pieceAlpha(ev.showP0, 'p0'); setTubeRange(p0Tube, ev.showP0 > 0 ? dT : 0);
-    p1Tube.material.opacity = pieceAlpha(ev.showP1, 'p1'); setTubeRange(p1Tube, ev.showP1 > 0 ? dT : 0);
+    p1Tube.material.opacity = pieceAlpha(ev.showP1, 'p1');
+    if (ev.showP1 > 0 && (ev.showP1MinT !== null || ev.showP1MaxT !== null)) {
+      const p1Lo = ev.showP1MinT ?? Math.min(0, dT);
+      const p1Hi = ev.showP1MaxT ?? Math.max(0, dT);
+      const segs = p1Tube.userData.segs as number;
+      const radSegs = p1Tube.userData.radSegs as number;
+      const t0 = p1Tube.userData.t0 as number;
+      const t1 = p1Tube.userData.t1 as number;
+      const span = Math.max(0.001, t1 - t0);
+      const s0 = clamp(Math.round(((p1Lo - t0) / span) * segs), 0, segs);
+      const s1 = clamp(Math.round(((p1Hi - t0) / span) * segs), 0, segs);
+      const cnt = Math.max(0, s1 - s0) * radSegs * 6;
+      p1Tube.geometry.setDrawRange(s0 * radSegs * 6, cnt);
+      const op = p1Tube.material.opacity;
+      p1Tube.material.transparent = op < 0.985;
+      p1Tube.material.depthWrite = op >= 0.72;
+      p1Tube.visible = cnt > 0 && op > 0.015;
+    } else {
+      setTubeRange(p1Tube, ev.showP1 > 0 ? dT : 0);
+    }
     p2Tube.material.opacity = pieceAlpha(ev.showP2, 'p2'); setTubeRange(p2Tube, ev.showP2 > 0 ? dT : 0);
     p3Tube.material.opacity = pieceAlpha(ev.showP3, 'p3'); setTubeRange(p3Tube, ev.showP3 > 0 ? dT : 0);
 
     trueDash.visible = ev.showTrue > 0.02;
-    const tLo = Math.min(0, dT) - 0.02;
-    const tHi = Math.max(0, dT) + 0.02;
+    const tLo = ev.showTrueMinT !== null ? ev.showTrueMinT - 0.02 : Math.min(0, dT) - 0.02;
+    const tHi = ev.showTrueMaxT !== null ? ev.showTrueMaxT + 0.02 : Math.max(0, dT) + 0.02;
     trueDash.children.forEach((child) => {
       const c = child as DashMesh;
       c.visible = (c.userData.tMid as number) >= tLo && (c.userData.tMid as number) <= tHi;
@@ -961,12 +988,31 @@ function animate(now = performance.now()): void {
       putLabel('gap', mid, specHtml(formatGapSpec(effectiveStage, Math.abs(yT - yP))), 'is-card', HEX.err, 'err', side < 0 ? -34 : 34, 0, 0.98, activeAnchor === 'gap');
     } else gapCaliper.visible = false;
 
-    // Living Instruments: Strobe photo beads + dual ruler hairlines (Acts 1 & 2)
-    const activeStrobes = updateStrobeGuides(ev.strobeAlpha || 0, ev.drawT || 0, sec);
+    // Living Instruments: Future fog veil (hides t > 0 through b05) & Physical-to-Graph Bridge
+    const fogAlpha = ev.unknownFog ? clamp(1 - ev.cloudLift * 2.5, 0, 1) : 0;
+    updateFutureFog(fogAlpha, sec);
+    if (fogAlpha > 0.22 && aa > 0.25) {
+      const fogX = ev.clipFutureLoupe ? 0.56 : 0.76;
+      putLabel('fog-veil', mathToWorld(fogX, 1.85, Z_MATH + 0.08), `<span style="font-weight:600">Future in clouds (?)</span>`, 'is-card', HEX.p0, '', 0, 0, fogAlpha * 0.96);
+    }
+    const pbRes = updatePhysBridge(ev.physBridge ? 1 : 0, ev.drawT || 0, sec);
+    if (pbRes && curSceneId === 'b02b') {
+      putLabel('pb-climb', pbRes.pAxis, `<span style="font-weight:600">Climb ↑</span>`, 'is-tick', HEX.true, 'true', 36, 0, 0.94);
+    }
+    if (curSceneId === 'b02' && (ev.focusA || 0) > 0.45) {
+      putLabel('pb-datum', mathToWorld(0.32, 1.0, Z_MATH + 0.05), `<span style="font-weight:600">Cloud edge = 0 s, 1 unit</span>`, 'is-card', HEX.p0, 'p0', 48, -22, clamp((ev.focusA - 0.45) / 0.35, 0, 1));
+    }
+
+    // Living Instruments: Strobe photo beads + dual ruler hairlines (Acts 1 & 2, past-only in b02b)
+    const activeStrobes = curSceneId === 'b02b'
+      ? updateStrobeGuides(ev.strobeAlpha || 0, 0.0, sec, -0.95)
+      : updateStrobeGuides(ev.strobeAlpha || 0, ev.drawT || 0, sec);
     if (curSceneId === 'b02b' && activeStrobes.length > 0) {
-      const sLast = activeStrobes[activeStrobes.length - 1];
-      putLabel('str-clk', sLast.pBot, `<span style="font-weight:600">${sLast.t.toFixed(2)} s ↓</span>`, 'is-tick', HEX.p0, 'p0', 0, -24, sLast.vis);
-      putLabel('str-hgt', sLast.pLeft, `<span style="font-weight:600">← ${sLast.h.toFixed(2)} m</span>`, 'is-tick', HEX.true, 'true', -54, 0, sLast.vis);
+      const sPick = activeStrobes.find((st) => st.t <= (ev.drawT || 0) + 0.08 && st.t >= -0.75) || activeStrobes[0];
+      if (sPick) {
+        putLabel('str-clk', sPick.pBot, `<span style="font-weight:600">${sPick.t.toFixed(2)} s ↓</span>`, 'is-tick', HEX.p0, 'p0', 0, -24, sPick.vis);
+        putLabel('str-hgt', sPick.pLeft, `<span style="font-weight:600">← ${sPick.h.toFixed(2)}</span>`, 'is-tick', HEX.true, 'true', -46, 0, sPick.vis);
+      }
     }
 
     // Act 5 Physical "Why Curves Bend" Step Blocks (+1, +3, +5 → totals 1, 4, 9)
@@ -1019,6 +1065,8 @@ function animate(now = performance.now()): void {
       putLabel('tip-true', tipTrue.position, specHtml(formatRocketTipSpec(effectiveStage, Math.exp(tTip))), 'is-card', HEX.true, 'true', ox, oy, ev.showTrue, activeAnchor === 'rocket');
     }
   } else {
+    updateFutureFog(0, sec);
+    updatePhysBridge(0, 0, sec);
     updateStrobeGuides(0, 0, sec);
     updateStepBlocks(0, 0);
   }
@@ -1085,7 +1133,7 @@ function animate(now = performance.now()): void {
   const plateOpen = Boolean(ev.plate && ev.plateAlpha > 0.02 && !mathDrawerOpen);
   if (plateOpen && ev.plate) {
     const plateN = useAlt ? (ev.altN ?? state.expN) : (ev.showGhosts ? ev.ghostN : 3);
-    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT, effectiveStage, s > 0.26, getFocusPiece());
+    drawProofPlate(ev.plate, ev.c2, ev.c3, plateN, ev.drawT, effectiveStage, s > 0.26, getFocusPiece(), Boolean(ev.clipFutureLoupe));
     linkedInsetEl.classList.add('is-open');
   } else {
     linkedInsetEl.classList.remove('is-open');

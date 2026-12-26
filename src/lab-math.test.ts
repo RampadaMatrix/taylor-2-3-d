@@ -11,6 +11,7 @@ import {
   computeCurlyBracePoints,
   computeLagrangeBound,
   computePendulumState,
+  evaluateCoeffMatch,
 } from './lab-math.js';
 
 test('safe accuracy corridor expands monotonically as polynomial degree n climbs 0 -> 7', () => {
@@ -103,4 +104,29 @@ test('pendulum state projects cos and sin angles onto consistent bob coordinates
   assert.ok(Math.abs(Math.hypot(pCos.bobX, pCos.bobY) - 4) < 1e-6);
   const pSin = computePendulumState({ mode: 'sin', x: 0, length: 4 });
   assert.ok(Math.abs(pSin.angle) < 1e-6 && Math.abs(pSin.bobY + 4) < 1e-6);
+});
+
+test('evaluateCoeffMatch never labels c2=0.47 as exact and reports true second derivative 0.94', () => {
+  const near = evaluateCoeffMatch({ value: 0.47, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+  assert.equal(near.exact, false, 'c2 = 0.47 must NOT be marked as an exact match');
+  assert.equal(near.close, true, 'c2 = 0.47 should be marked close');
+  assert.equal(near.status, 'close');
+  assert.ok(Math.abs(near.deriv - 0.94) < 1e-9, `expected 2*c2 = 0.94, got ${near.deriv}`);
+
+  const exact = evaluateCoeffMatch({ value: 0.5, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+  assert.equal(exact.exact, true);
+  assert.equal(exact.status, 'exact');
+  assert.equal(exact.deriv, 1);
+
+  const far = evaluateCoeffMatch({ value: 0.8, target: 0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.035 });
+  assert.equal(far.status, 'off');
+
+  const c3Trap = evaluateCoeffMatch({ value: 0.185, target: 1 / 6, derivFactor: 6, exactTol: 0.005, closeTol: 0.022 });
+  assert.equal(c3Trap.exact, false, 'c3 = 0.185 (6*c3 = 1.11) must NOT be marked exact');
+  assert.equal(c3Trap.close, true);
+  assert.ok(Math.abs(c3Trap.deriv - 1.11) < 1e-9);
+
+  const cosNear = evaluateCoeffMatch({ value: -0.46, target: -0.5, derivFactor: 2, exactTol: 0.005, closeTol: 0.04 });
+  assert.equal(cosNear.exact, false, 'cos c2 = -0.46 must NOT be marked exact');
+  assert.ok(Math.abs(cosNear.deriv + 0.92) < 1e-9);
 });

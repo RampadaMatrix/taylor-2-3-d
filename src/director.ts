@@ -233,18 +233,18 @@ export function computeCameraGoal({
 
   if (sceneId === 'b02b') {
     return frameMathRegion({
-      minT: -0.22, maxT: 1.28, minH: -0.18, maxH: 3.45,
+      minT: -0.92, maxT: 1.15, minH: -0.18, maxH: 2.85,
       padZ, cloudBaseY, mSx, mSy, plateOpen: false,
-      yawBias: 0.06 + Math.sin(sec * 0.28) * 0.015, pitchDrop: -0.6, zoomScale: 1.06, minDist: 42, maxDist: 56,
+      yawBias: 0.06 + Math.sin(sec * 0.28) * 0.015, pitchDrop: -0.5, zoomScale: 1.06, minDist: 40, maxDist: 56,
     });
   }
 
   // ── ACT 2: The Secret of Up Close (b03, b04) — BOTH rulers visible! ──────
   if (sceneId === 'b03' || sceneId === 'b04') {
     return frameMathRegion({
-      minT: -0.25, maxT: Math.max(plateOpen ? 1.18 : 0.92, drawT + 0.42), minH: -0.18, maxH: Math.max(2.38, hTrue + 0.68),
+      minT: -0.68, maxT: plateOpen ? 0.85 : 0.72, minH: -0.18, maxH: 2.08,
       padZ, cloudBaseY, mSx, mSy, plateOpen,
-      yawBias: 0.08 + Math.sin(sec * 0.30) * 0.014, pitchDrop: -0.45, zoomScale: plateOpen ? 1.14 : 1.08, minDist: plateOpen ? 36 : 32, maxDist: 48,
+      yawBias: 0.05 + Math.sin(sec * 0.30) * 0.014, pitchDrop: -0.4, zoomScale: plateOpen ? 1.16 : 1.08, minDist: plateOpen ? 34 : 30, maxDist: 48,
     });
   }
 
